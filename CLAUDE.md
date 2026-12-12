@@ -7,3 +7,5 @@
 - アプリのファイル（index.html、src/、vendor/、icons/、sw.js）を変えたら `npm run precache` でキャッシュ一覧を作り直す
 - ライブラリは `vendor/` に同梱する（CDNは使わない）。MIT/Apache/OFL系のみ、AGPL系は使わない
 - バージョンを上げるときは `src/app/version.js` と `package.json` の両方を変える
+- 機能を付けたら真ん中の数字を上げる（0.7.2 → 0.8.0）。小さな修正でも、必ず末尾の数字を1つ上げる（0.7.1 → 0.7.2）
+- main に上げると Vercel（https://relapdf.vercel.app/）に公開される
