@@ -113,11 +113,13 @@ export async function exportPdf(doc, options) {
     compress.onResult?.(result);
   }
 
-  const built = []; // { pdfPage, page, baseRotation }
+  const built = []; // { pdfPage, page, baseRotation, cropArea }
   for (const page of doc.pages) {
     const { content } = page;
     let pdfPage;
     let baseRotation = 0;
+    // トリミングの範囲をかける場所。写真のページは、用紙の余白を除いた写真の部分（画面で写真に対して範囲を決めるため）
+    let cropArea = null;
 
     if (content.type === 'pdf') {
       pdfPage = copied.get(page.id);
@@ -133,6 +135,7 @@ export async function exportPdf(doc, options) {
         const layout = imagePageLayout(image.width, image.height, paper);
         pdfPage = out.addPage([layout.pageWidth, layout.pageHeight]);
         pdfPage.drawImage(embedded, { x: layout.x, y: layout.y, width: layout.width, height: layout.height });
+        cropArea = { x: layout.x, y: layout.y, width: layout.width, height: layout.height };
       }
     } else if (content.type === 'blank') {
       pdfPage = out.addPage([content.width, content.height]);
@@ -142,7 +145,7 @@ export async function exportPdf(doc, options) {
 
     // PDFにもともと付いている回転に、ユーザーの回転を足す
     pdfPage.setRotation(degrees(normalizeRotation(baseRotation + page.rotation)));
-    built.push({ pdfPage, page, baseRotation: normalizeRotation(baseRotation) });
+    built.push({ pdfPage, page, baseRotation: normalizeRotation(baseRotation), cropArea });
   }
 
   // 日本語フォントは、PDFごとに、使うときに1回だけ埋め込む（使う文字だけ。全部入れると数MBになるため）
@@ -171,9 +174,9 @@ export async function exportPdf(doc, options) {
   if (recognized.length > 0) await drawOcrText(recognized, await fontFor(out));
 
   // トリミング：ページの見せる範囲（CropBox）を狭める
-  for (const { pdfPage, page, baseRotation } of built) {
+  for (const { pdfPage, page, baseRotation, cropArea } of built) {
     if (!page.crop) continue;
-    const box = cropToPageBox(page.crop, pdfPage.getCropBox(), baseRotation);
+    const box = cropToPageBox(page.crop, cropArea ?? pdfPage.getCropBox(), baseRotation);
     pdfPage.setCropBox(box.x, box.y, box.width, box.height);
   }
 

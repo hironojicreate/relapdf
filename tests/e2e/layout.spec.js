@@ -94,9 +94,29 @@ test('トリミング：白紙もいっしょにトリミングでき、サム�
   await page.click('[data-crop="apply"]');
   await expect(page.locator('#toast')).toContainText('2ページをトリミングしました');
 
-  // サムネイル：どちらも残す範囲の外が隠れている
-  await expect(cards(page).nth(0).locator('.thumb img')).toHaveCSS('clip-path', /inset/);
-  await expect(cards(page).nth(1).locator('.thumb .blank')).toHaveCSS('clip-path', /inset/);
+  // サムネイル：どちらも残した範囲（縦長のページの上半分＝横長）だけが、枠いっぱいに見える
+  const landscape = async (locator) => {
+    await expect(locator).toBeVisible();
+    const box = await locator.boundingBox();
+    return box.width / box.height;
+  };
+  await expect(cards(page).nth(0).locator('.thumb img[src^="blob:"]')).toBeVisible();
+  await expect.poll(() => landscape(cards(page).nth(0).locator('.thumb img'))).toBeGreaterThan(1.2);
+  expect(await landscape(cards(page).nth(1).locator('.thumb .blank'))).toBeGreaterThan(1.2);
+
+  // プレビュー：書き出したときと同じく、残した範囲だけ
+  if (test.info().project.name === 'pc') {
+    for (const i of [0, 1]) {
+      await cards(page).nth(i).locator('.thumb').dblclick();
+      const preview = page.locator('#preview-dialog');
+      await expect(preview).toBeVisible();
+      await expect(preview).not.toHaveClass(/loading/);
+      const ratio = await page.locator('#preview-img').evaluate((img) => img.naturalWidth / img.naturalHeight);
+      expect(ratio).toBeGreaterThan(1.2);
+      await page.keyboard.press('Escape');
+      await expect(preview).toBeHidden();
+    }
+  }
 
   // 書き出し：どちらのページも上半分だけ
   const pdf = await exportPdf(page);

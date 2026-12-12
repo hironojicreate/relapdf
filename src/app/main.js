@@ -1183,13 +1183,16 @@ function suggestedFileName() {
   return stripExtension(defaultFileName());
 }
 
-// トリミングしたページは、サムネイルで残す範囲の外を隠す
-// （絵も白紙も回転前の向きで置いてから回すので、回転前の範囲のまま使える）
-function clipToCrop(el, crop) {
-  if (!crop) return;
-  const { x, y, w, h } = crop;
-  const pct = (v) => `${(v * 100).toFixed(2)}%`;
-  el.style.clipPath = `inset(${pct(y)} ${pct(1 - x - w)} ${pct(1 - y - h)} ${pct(x)})`;
+// 白紙のサムネイル：白紙の形（トリミングしたら残す範囲の形）で、正方形の枠に収める
+// （回転前の形で置いてから回すので、枠が正方形なら回してもはみ出さない）
+function sizeBlank(el, { content, crop }) {
+  const width = content.width * (crop?.w ?? 1);
+  const height = content.height * (crop?.h ?? 1);
+  el.style.aspectRatio = `${width} / ${height}`;
+  if (width > height) {
+    el.style.width = 'calc(100% - 20px)';
+    el.style.height = 'auto';
+  }
 }
 
 function renderCard(page, index, count) {
@@ -1212,14 +1215,13 @@ function renderCard(page, index, count) {
     const blank = document.createElement('div');
     blank.className = 'blank';
     blank.style.transform = `rotate(${page.rotation}deg)`;
-    clipToCrop(blank, page.crop);
+    sizeBlank(blank, page);
     thumb.append(blank);
   } else {
     const img = document.createElement('img');
     img.alt = `${index + 1}ページ目`;
     img.draggable = false;
     img.style.transform = `rotate(${page.rotation}deg)`;
-    clipToCrop(img, page.crop);
     img.hidden = true;
     const spinner = document.createElement('div');
     spinner.className = 'spinner';
@@ -1231,6 +1233,7 @@ function renderCard(page, index, count) {
       thumb.title = 'タップして4点補正';
     }
     thumbnailFor(page)
+      .then((url) => (page.crop ? croppedThumbnail(page, url) : url))
       .then((url) => {
         img.src = url;
         img.hidden = false;
@@ -1316,6 +1319,35 @@ function thumbnailFor(page) {
         : imageThumbnailUrl(await store.get(content.sourceId), THUMB_SIZE, { perspective, filter });
     });
     thumbnailQueue = task.catch(() => {});
+    task.catch(() => thumbnails.delete(key));
+    thumbnails.set(key, task);
+  }
+  return thumbnails.get(key);
+}
+
+/**
+ * トリミングしたページのサムネイル：残す範囲だけを切り出す（書き出したときと同じ形）。
+ * 範囲は回転前の向きなので、回転前のサムネイルから切り出してから、画面で回す。
+ */
+function croppedThumbnail(page, url) {
+  const { content, crop } = page;
+  const key = `${content.sourceId}:${content.pageIndex}:crop:${url}:${crop.x},${crop.y},${crop.w},${crop.h}`;
+  if (!thumbnails.has(key)) {
+    const task = (async () => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const sx = crop.x * img.naturalWidth;
+      const sy = crop.y * img.naturalHeight;
+      const sw = Math.max(1, crop.w * img.naturalWidth);
+      const sh = Math.max(1, crop.h * img.naturalHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(sw);
+      canvas.height = Math.round(sh);
+      canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      return URL.createObjectURL(blob);
+    })();
     task.catch(() => thumbnails.delete(key));
     thumbnails.set(key, task);
   }
@@ -1418,9 +1450,12 @@ const tools = createToolsDialog({
 
 const preview = createPreview({
   getDoc: () => doc,
-  // 書き込み・注釈・フォーム入力があるときは、書き出したときと同じ見た目にする
+  // トリミング・書き込み・注釈・フォーム入力があるときは、書き出したときと同じ見た目にする
   renderPreview: (page, maxSide) =>
-    page.annotations?.length || hasMarks(doc.marks) || (page.content.type === 'pdf' && doc.forms?.[page.content.sourceId])
+    page.annotations?.length ||
+    page.crop ||
+    hasMarks(doc.marks) ||
+    (page.content.type === 'pdf' && doc.forms?.[page.content.sourceId])
       ? renderAsExported(page, { maxSide })
       : renderPageImage(page, store, { maxSide, format: 'jpeg' }),
 });

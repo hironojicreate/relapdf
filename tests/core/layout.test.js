@@ -75,6 +75,13 @@ test('トリミングしたページの見た目の大きさ：残す範囲の�
   assert.deepEqual(displayPageSize(pdf, null, 'a4', { width: 400, height: 800 }), { width: 200, height: 200 });
 });
 
+test('トリミングした写真のページの見た目の大きさ：用紙の余白を除いた写真の部分に範囲をかける', () => {
+  const photo = { content: { type: 'image', sourceId: 's', pageIndex: 0 }, rotation: 0, perspective: null, crop: { x: 0, y: 0, w: 0.5, h: 1 } };
+  const size = displayPageSize(photo, { width: 4000, height: 3000 }, 'a4');
+  assert.ok(Math.abs(size.width - (A4.short * 4) / 3 / 2) < 0.01);
+  assert.ok(Math.abs(size.height - A4.short) < 0.01);
+});
+
 test('写真のページの見た目の大きさ：用紙の設定と4点補正をかけた形で決める', () => {
   const photo = { content: { type: 'image', sourceId: 's', pageIndex: 0 }, rotation: 0, perspective: null };
   const landscape = { width: 4000, height: 3000 };

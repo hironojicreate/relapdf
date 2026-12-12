@@ -95,7 +95,8 @@ export function displayPageSize(page, source, paper = 'a4', pdfSize = null) {
       ? outputSize(toPixels(page.perspective.corners, source.width, source.height), page.perspective.aspect)
       : { width: source.width, height: source.height };
     const placed = imagePageLayout(natural.width, natural.height, paper);
-    size = { width: placed.pageWidth, height: placed.pageHeight };
+    // トリミングしたページは、用紙の余白を除いた写真の部分に範囲をかける（書き出しと同じ）
+    size = page.crop ? { width: placed.width, height: placed.height } : { width: placed.pageWidth, height: placed.pageHeight };
   }
   if (!(size?.width > 0 && size?.height > 0)) return null;
   // トリミングの範囲は回転前の向きなので、回す前にかける

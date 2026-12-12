@@ -74,6 +74,22 @@ test('書き出し：トリミングと2in1（回転したページも、画面�
   close(width, 841.89);
 });
 
+test('書き出し：写真のページのトリミングは、用紙の余白を除いた写真の部分に対してかける', async () => {
+  const jpg = new Uint8Array(await readFile(new URL('../fixtures/photo-landscape.jpg', import.meta.url)));
+  let doc = addSource(createDocument(), { id: 'jpg', kind: 'image', width: 400, height: 300 });
+  doc = appendSourcePages(doc, 'jpg', { ids: ['j'] });
+  // 写真の左半分を残す
+  doc = setCrop(doc, ['j'], { x: 0, y: 0, w: 0.5, h: 1 });
+  const options = { getImage: async () => ({ bytes: jpg, format: 'jpeg', width: 400, height: 300 }), paper: 'a4' };
+  const pdf = await PDFDocument.load(await exportPdf(doc, options));
+  const box = pdf.getPage(0).getCropBox();
+  // 4:3 の写真は横向きのA4（842×595）の高さいっぱい（793×595）に、左右に余白をとって置かれる
+  const photoWidth = (595.28 * 4) / 3;
+  close(box.x, (841.89 - photoWidth) / 2, '写真の左端から');
+  close(box.width, photoWidth / 2, '写真の半分の幅');
+  close(box.height, 595.28);
+});
+
 test('トリミングの範囲を、画面の向きと回転前の向きで行き来する', async () => {
   const { cropFromDisplay, cropToDisplay } = await import('../../src/core/imposition.js');
   const display = { x: 0, y: 0, w: 0.5, h: 1 }; // 画面で左半分

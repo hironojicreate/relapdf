@@ -1,6 +1,6 @@
 // このファイルは scripts/precache.js が自動で作ります。手で編集しないでください。
 self.RELAPDF_PRECACHE = {
-  "version": "a8e3e005c97e",
+  "version": "b8bf5b33751c",
   "files": [
     "./",
     "./icons/apple-touch-icon.png",
