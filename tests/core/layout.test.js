@@ -64,6 +64,17 @@ test('ページの見た目の大きさ（白紙を前のページにそろえ�
   assert.equal(displayPageSize(pdf, null, 'a4', null), null);
 });
 
+test('トリミングしたページの見た目の大きさ：残す範囲の大きさにしてから回転をかける', () => {
+  // 上半分だけ残した縦長のページは、横長になる
+  const blank = { content: { type: 'blank', width: 600, height: 800 }, rotation: 0, crop: { x: 0, y: 0, w: 1, h: 0.5 } };
+  assert.deepEqual(displayPageSize(blank, null), { width: 600, height: 400 });
+  // 範囲は回転前の向き。右に90度回すと縦横が入れ替わる
+  assert.deepEqual(displayPageSize({ ...blank, rotation: 90 }, null), { width: 400, height: 600 });
+  // PDFのページも同じ
+  const pdf = { content: { type: 'pdf', sourceId: 's', pageIndex: 0 }, rotation: 0, crop: { x: 0.1, y: 0.1, w: 0.5, h: 0.25 } };
+  assert.deepEqual(displayPageSize(pdf, null, 'a4', { width: 400, height: 800 }), { width: 200, height: 200 });
+});
+
 test('写真のページの見た目の大きさ：用紙の設定と4点補正をかけた形で決める', () => {
   const photo = { content: { type: 'image', sourceId: 's', pageIndex: 0 }, rotation: 0, perspective: null };
   const landscape = { width: 4000, height: 3000 };

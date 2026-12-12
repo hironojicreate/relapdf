@@ -106,3 +106,37 @@ test('トリミング：白紙もいっしょにトリミングでき、サム�
     expect(box.height).toBeCloseTo(height / 2, 0);
   }
 });
+
+test('トリミングしたページのうしろに入れる白紙は、トリミングしたあとの大きさにする', async ({ page }) => {
+  await openPdf(page);
+  // 1ページ目（A4縦）の上半分だけ残す
+  await cards(page).nth(0).locator('.thumb').click();
+  await page.click('[data-action="open-cropper"]');
+  await expect(page.locator('#cropper')).not.toHaveClass(/loading/);
+  const img = await page.locator('#cropper-page').boundingBox();
+  const dot = await page.locator('#cropper-svg [data-handle="s"] .dot').boundingBox();
+  await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dot.x + dot.width / 2, img.y + img.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.click('[data-crop="apply"]');
+  await expect(cards(page).nth(0).locator('.badge')).toHaveText('トリミング');
+
+  // 白紙を入れると、トリミングしたあとの大きさ（A4の上半分＝横長）になる
+  await page.click('[data-action="insert-blank"]');
+  await expect(cards(page)).toHaveCount(4);
+  const doc = await page.evaluate(() => window.__relapdf.getDoc());
+  const crop = doc.pages[0].crop;
+  const blank = doc.pages[1].content;
+  expect(blank.type).toBe('blank');
+  expect(blank.width).toBeCloseTo(595.28 * crop.w, 0);
+  expect(blank.height).toBeCloseTo(841.89 * crop.h, 0);
+  expect(blank.width).toBeGreaterThan(blank.height);
+
+  // 書き出しても、白紙はトリミングしたページと同じ大きさ
+  const pdf = await exportPdf(page);
+  const cropped = pdf.getPage(0).getCropBox();
+  const { width, height } = pdf.getPage(1).getSize();
+  expect(width).toBeCloseTo(cropped.width, 0);
+  expect(height).toBeCloseTo(cropped.height, 0);
+});

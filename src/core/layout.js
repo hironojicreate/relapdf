@@ -78,7 +78,7 @@ export function fitLongSide(width, height, maxLongSide = MAX_SOURCE_LONG_SIDE) {
 }
 
 /**
- * ページを画面で見たときの大きさ（ポイント。ユーザーの回転をかけた向き）。白紙を前のページにそろえるときに使う。
+ * ページを画面で見たときの大きさ（ポイント。トリミングとユーザーの回転をかけた形）。白紙を前のページにそろえるときに使う。
  * @param {object} page ページリストのページ
  * @param {object|null} source そのページの元データ（写真のページでは width・height を使う）
  * @param {string} paper 写真の用紙（'a4' | 'image'）
@@ -98,6 +98,8 @@ export function displayPageSize(page, source, paper = 'a4', pdfSize = null) {
     size = { width: placed.pageWidth, height: placed.pageHeight };
   }
   if (!(size?.width > 0 && size?.height > 0)) return null;
+  // トリミングの範囲は回転前の向きなので、回す前にかける
+  if (page.crop) size = { width: size.width * page.crop.w, height: size.height * page.crop.h };
   const sideways = page.rotation === 90 || page.rotation === 270;
   return sideways ? { width: size.height, height: size.width } : { width: size.width, height: size.height };
 }
