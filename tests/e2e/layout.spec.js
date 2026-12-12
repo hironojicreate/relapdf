@@ -72,3 +72,37 @@ test('トリミング：残す範囲を囲み、選んだページすべてに�
   const box = pdf.getPage(0).getCropBox();
   expect(box.height).toBeCloseTo(842 / 2, 0);
 });
+
+test('トリミング：白紙もいっしょにトリミングでき、サムネイルと書き出しの両方に効く', async ({ page }) => {
+  await openPdf(page);
+  // 1ページ目のうしろに白紙を入れ、1ページ目と白紙の2枚を選ぶ
+  await cards(page).nth(0).locator('.thumb').click();
+  await page.click('[data-action="insert-blank"]');
+  await expect(cards(page)).toHaveCount(4);
+  await cards(page).nth(1).locator('.select-box').click();
+  await expect(page.locator('.page-card.selected')).toHaveCount(2);
+
+  await page.click('[data-action="open-cropper"]');
+  await expect(page.locator('#cropper')).not.toHaveClass(/loading/);
+  await expect(page.locator('#cropper-all')).toBeChecked();
+  const img = await page.locator('#cropper-page').boundingBox();
+  const dot = await page.locator('#cropper-svg [data-handle="s"] .dot').boundingBox();
+  await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dot.x + dot.width / 2, img.y + img.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.click('[data-crop="apply"]');
+  await expect(page.locator('#toast')).toContainText('2ページをトリミングしました');
+
+  // サムネイル：どちらも残す範囲の外が隠れている
+  await expect(cards(page).nth(0).locator('.thumb img')).toHaveCSS('clip-path', /inset/);
+  await expect(cards(page).nth(1).locator('.thumb .blank')).toHaveCSS('clip-path', /inset/);
+
+  // 書き出し：どちらのページも上半分だけ
+  const pdf = await exportPdf(page);
+  for (const i of [0, 1]) {
+    const box = pdf.getPage(i).getCropBox();
+    const { height } = pdf.getPage(i).getMediaBox();
+    expect(box.height).toBeCloseTo(height / 2, 0);
+  }
+});

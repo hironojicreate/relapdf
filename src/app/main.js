@@ -1183,6 +1183,15 @@ function suggestedFileName() {
   return stripExtension(defaultFileName());
 }
 
+// トリミングしたページは、サムネイルで残す範囲の外を隠す
+// （絵も白紙も回転前の向きで置いてから回すので、回転前の範囲のまま使える）
+function clipToCrop(el, crop) {
+  if (!crop) return;
+  const { x, y, w, h } = crop;
+  const pct = (v) => `${(v * 100).toFixed(2)}%`;
+  el.style.clipPath = `inset(${pct(y)} ${pct(1 - x - w)} ${pct(1 - y - h)} ${pct(x)})`;
+}
+
 function renderCard(page, index, count) {
   const li = document.createElement('li');
   li.className = 'page-card';
@@ -1203,18 +1212,14 @@ function renderCard(page, index, count) {
     const blank = document.createElement('div');
     blank.className = 'blank';
     blank.style.transform = `rotate(${page.rotation}deg)`;
+    clipToCrop(blank, page.crop);
     thumb.append(blank);
   } else {
     const img = document.createElement('img');
     img.alt = `${index + 1}ページ目`;
     img.draggable = false;
     img.style.transform = `rotate(${page.rotation}deg)`;
-    // トリミングしたページは、残す範囲の外を隠す（絵は回転前の向きなので、回転前の範囲のまま使える）
-    if (page.crop) {
-      const { x, y, w, h } = page.crop;
-      const pct = (v) => `${(v * 100).toFixed(2)}%`;
-      img.style.clipPath = `inset(${pct(y)} ${pct(1 - x - w)} ${pct(1 - y - h)} ${pct(x)})`;
-    }
+    clipToCrop(img, page.crop);
     img.hidden = true;
     const spinner = document.createElement('div');
     spinner.className = 'spinner';
