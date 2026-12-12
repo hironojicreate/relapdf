@@ -14,8 +14,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * @param {(page: object) => Promise<Blob>} deps.renderPage ページの絵（ユーザーの回転をかけた向き）
  * @param {(rect: {x: number, y: number, w: number, h: number} | null, applyToAll: boolean) => void} deps.onApply
  *   「完了」（範囲は画面の向き）・「トリミングしない」（null）を押したとき。applyToAll は、選んだページすべてに使うか
+ * @param {() => Promise<boolean>} [deps.confirmDiscard] 変えた内容を捨てて閉じてよいか、確かめる
  */
-export function createCropEditor({ renderPage, onApply }) {
+export function createCropEditor({ renderPage, onApply, confirmDiscard = async () => true }) {
   const $ = (selector) => document.querySelector(selector);
   const root = $('#cropper');
   const stage = $('#cropper-stage');
@@ -29,6 +30,7 @@ export function createCropEditor({ renderPage, onApply }) {
   let drag = null;
   let pageUrl = null;
   let opening = 0;
+  let initial = ''; // 開いたときの範囲（変えたかどうかを調べるため）
 
   /**
    * @param {object} page 範囲の見本にするページ
@@ -37,6 +39,7 @@ export function createCropEditor({ renderPage, onApply }) {
   async function open(page, count = 1) {
     const token = ++opening;
     rect = page.crop ? cropToDisplay(page.crop, page.rotation) : { x: 0, y: 0, w: 1, h: 1 };
+    initial = JSON.stringify(rect);
     applyAllRow.hidden = count < 2;
     applyAll.checked = count >= 2;
     root.hidden = false;
@@ -70,6 +73,13 @@ export function createCropEditor({ renderPage, onApply }) {
   }
 
   const isOpen = () => !root.hidden;
+
+  /** キャンセル・Esc・スマホの「戻る」：範囲を変えていれば、捨ててよいか確かめてから閉じる */
+  async function requestClose() {
+    if (!isOpen()) return;
+    if (JSON.stringify(rect) !== initial && !(await confirmDiscard())) return;
+    close();
+  }
 
   function layout() {
     if (!isOpen() || !img.naturalWidth) return;
@@ -155,7 +165,7 @@ export function createCropEditor({ renderPage, onApply }) {
 
   root.addEventListener('click', (event) => {
     const action = event.target.closest('[data-crop]')?.dataset.crop;
-    if (action === 'cancel') close();
+    if (action === 'cancel') requestClose();
     else if (action === 'reset') {
       rect = { x: 0, y: 0, w: 1, h: 1 };
       draw();
@@ -169,12 +179,15 @@ export function createCropEditor({ renderPage, onApply }) {
     }
   });
   root.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') close();
+    if (event.key === 'Escape') {
+      event.preventDefault(); // 開いた確認のダイアログが、同じ Esc で閉じないように
+      requestClose();
+    }
   });
   window.addEventListener('resize', layout);
   new ResizeObserver(() => layout()).observe(stage);
 
-  return { open, close, isOpen };
+  return { open, close, requestClose, isOpen };
 }
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));

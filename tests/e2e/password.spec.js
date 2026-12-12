@@ -1,6 +1,7 @@
 // 画面テスト：M7（パスワードをかける・外す）
 // テスト用のPDF：locked.pdf（開くときのパスワード「relapdf」）、restricted.pdf（開くときのパスワードはなく、編集だけ制限）
 import { test, expect } from '@playwright/test';
+import { openExportSettings } from './helpers.js';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument } from '../../vendor/pdf-lib/pdf-lib.esm.min.js';
 
@@ -60,6 +61,9 @@ test('作成するPDFにパスワードをかける。パスワードは端末�
   await expect(page.locator('#protect-error')).toContainText('2つのパスワードが違います');
   await page.fill('#protect-again', 'abcd1234');
   await dialog.locator('button[type="submit"]').click();
+  // スマホでは、たたんだ書き出し欄の「設定」に、お知らせがあることを点で示す
+  if (await page.locator('#export-toggle').isVisible()) await expect(page.locator('#export-dot')).toBeVisible();
+  await openExportSettings(page);
   await expect(page.locator('#protect-status')).toBeVisible();
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="export"]:visible')]);
@@ -80,6 +84,9 @@ test('作成するPDFにパスワードをかける。パスワードは端末�
   await page.reload();
   await expect(cards(page)).toHaveCount(3);
   await expect(page.locator('#protect-status')).toBeHidden();
+  // 気づかずにパスワードなしのPDFを作らないよう、外れたことを知らせる
+  await expect(page.locator('#toast')).toContainText('設定したパスワードが外れました');
+  await expect(page.locator('#toast-action')).toHaveText('設定する');
   const saved = await page.evaluate(() => JSON.stringify(window.__relapdf.getDoc()));
   expect(saved).not.toContain('abcd1234');
 });

@@ -92,6 +92,18 @@ export async function renderPdfPage(sourceId, getBytes, pageIndex, options = {})
   }
 }
 
+/** PDFの1ページの大きさ（ポイント。PDFにもともと付いている回転をかけた向き） */
+export async function pdfPageSize(sourceId, getBytes, pageIndex) {
+  const pdf = await openPdf(sourceId, getBytes);
+  const page = await pdf.getPage(pageIndex + 1);
+  try {
+    const { width, height } = page.getViewport({ scale: 1, rotation: page.rotate });
+    return { width, height };
+  } finally {
+    page.cleanup();
+  }
+}
+
 /**
  * PDFの1ページをサムネイルにして、表示用のURLを返す。
  * PDFにもともと付いている回転は反映する（ユーザーの回転は画面側で付ける）。

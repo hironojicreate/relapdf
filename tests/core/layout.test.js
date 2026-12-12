@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fitLongSide, imagePageLayout, targetImageSize } from '../../src/core/layout.js';
+import { displayPageSize, fitLongSide, imagePageLayout, targetImageSize } from '../../src/core/layout.js';
 
 const A4 = { short: 595.28, long: 841.89 };
 
@@ -51,4 +51,34 @@ test('長辺を上限までに縮小する', () => {
   assert.deepEqual(fitLongSide(100, 50, 2016), { width: 100, height: 50 });
   assert.throws(() => imagePageLayout(0, 10));
   assert.throws(() => imagePageLayout(10, 10, 'letter'), /用紙/);
+});
+
+test('ページの見た目の大きさ（白紙を前のページにそろえるため）：回転すると縦横が入れ替わる', () => {
+  const blank = { content: { type: 'blank', width: 595.28, height: 841.89 }, rotation: 0 };
+  assert.deepEqual(displayPageSize(blank, null), { width: 595.28, height: 841.89 });
+  assert.deepEqual(displayPageSize({ ...blank, rotation: 90 }, null), { width: 841.89, height: 595.28 });
+
+  // PDFのページは、調べた大きさにユーザーの回転をかける。分からなければ null
+  const pdf = { content: { type: 'pdf', sourceId: 's', pageIndex: 0 }, rotation: 270 };
+  assert.deepEqual(displayPageSize(pdf, null, 'a4', { width: 300, height: 500 }), { width: 500, height: 300 });
+  assert.equal(displayPageSize(pdf, null, 'a4', null), null);
+});
+
+test('写真のページの見た目の大きさ：用紙の設定と4点補正をかけた形で決める', () => {
+  const photo = { content: { type: 'image', sourceId: 's', pageIndex: 0 }, rotation: 0, perspective: null };
+  const landscape = { width: 4000, height: 3000 };
+  assert.deepEqual(displayPageSize(photo, landscape, 'a4'), { width: A4.long, height: A4.short });
+  // 横長の写真でも、縦長の書類に補正していれば縦向き
+  const corners = [
+    { x: 0.3, y: 0 },
+    { x: 0.7, y: 0 },
+    { x: 0.7, y: 1 },
+    { x: 0.3, y: 1 },
+  ];
+  const corrected = { ...photo, perspective: { corners, aspect: 'free' } };
+  assert.deepEqual(displayPageSize(corrected, landscape, 'a4'), { width: A4.short, height: A4.long });
+  // 「写真のサイズ」なら、長辺をA4の長辺にそろえた写真の形
+  const size = displayPageSize(photo, landscape, 'image');
+  assert.equal(size.width, A4.long);
+  assert.ok(Math.abs(size.height - (A4.long * 3) / 4) < 0.01);
 });

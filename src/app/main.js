@@ -35,10 +35,10 @@ import { hasRedactions } from '../core/annotations.js';
 import { COMPRESS_LEVELS } from '../core/compress.js';
 import { EncryptedPdfError, exportPdf, hasValidEncryption, inspectPdf } from '../core/pdf-export.js';
 import { defaultFileName, sanitizeFileName, stripExtension } from '../core/filename.js';
-import { PAPER_MODES, QUALITY_PRESETS } from '../core/layout.js';
+import { PAPER_MODES, QUALITY_PRESETS, displayPageSize } from '../core/layout.js';
 import { createSourceStore, isQuotaError } from '../web/source-store.js';
 import { imageThumbnailUrl, loadImageFile, prepareImageForExport, recompressJpeg } from '../web/image.js';
-import { closePdf, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
+import { closePdf, pdfPageSize, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
 import { loadMarkFont } from '../web/fonts.js';
 import { downloadBlob } from '../web/save.js';
 import { currentMode, saveMode } from '../web/mode.js';
@@ -60,6 +60,7 @@ import { createPasswordPrompt, createProtectDialog } from './password-dialogs.js
 import { WrongPasswordError, decryptPdf, encryptPdf } from '../web/qpdf.js';
 import { createLayoutDialog } from './layout-dialog.js';
 import { createCropEditor } from './crop-editor.js';
+import { createConfirmDialog } from './confirm-dialog.js';
 import { cropFromDisplay, describeLayout } from '../core/imposition.js';
 import { createAnnotator } from './annotate-editor.js';
 import { createSignatureDialog } from './signature-dialog.js';
@@ -87,6 +88,8 @@ const els = {
   captureMore: $('#capture-more'),
   captureCount: $('#capture-count'),
   captureRestart: $('#capture-restart'),
+  emptyUndo: $('#empty-undo'),
+  emptyUndoLabel: $('#empty-undo-label'),
   toastText: $('#toast-text'),
   toastAction: $('#toast-action'),
   exportBar: $('#export-bar'),
@@ -116,6 +119,10 @@ const els = {
   dropOverlay: $('#drop-overlay'),
   version: $('#app-version'),
   updateBanner: $('#update-banner'),
+  updateBannerText: $('#update-banner-text'),
+  exportToggle: $('#export-toggle'),
+  compressStatus: $('#compress-status'),
+  exportDot: $('#export-dot'),
   installButtons: document.querySelectorAll('[data-action="install"]'),
   installDialog: $('#install-dialog'),
 };
@@ -129,17 +136,89 @@ let lastExport = null; // { blob, fileName }（もう一度ダウンロードす
 let selected = new Set(); // 詳細モードで選んでいるページのID
 let selectionAnchor = null; // Shift+クリックで範囲を選ぶときの起点
 
-// ---- 状態の更新 ----
+// ---- 状態の更新と「元に戻す」 ----
+//
+// ページリストは操作のたびに新しい状態になるので、前の状態をそのまま取っておけば元に戻せる。
+// 削除したページの写真などの中身は、元に戻せる間（履歴に残っている間）は端末に残し、
+// 履歴からも消えたら端末からも消す。履歴は画面の中だけに持つ（読み込み直すと消え、残った中身も起動時に片付ける）。
 
-function update(next) {
-  // 削除や「最初からやり直す」のあとに別の作業を始めたら、もう元に戻せないので片付ける
-  finalizeUndo();
-  const { doc: pruned, removedSourceIds } = pruneSources(next);
-  for (const sourceId of removedSourceIds) forgetSource(sourceId);
-  doc = pruned;
+const HISTORY_LIMIT = 50;
+let past = []; // 元に戻せる操作 { id, label, state: { doc, ui } }（古い順）
+let future = []; // やり直せる操作（元に戻した順）
+let historySeq = 0;
+
+/** 今の状態。ui を付けると、ファイル名とかんたんモードの段階も一緒に戻す（最初からやり直すとき） */
+function snapshot(withUi) {
+  return { doc, ui: withUi ? { fileName: els.fileName.value, step: easyStep } : null };
+}
+
+/**
+ * ページリストを新しい状態に置き換える。前の状態は「元に戻す」のために取っておく。
+ * @param {object} next 新しいページリスト
+ * @param {string} [label] 元に戻すときに見せる、操作の名前
+ * @param {{ ui?: boolean }} [options] ui: ファイル名と段階も一緒に戻せるようにする
+ * @returns {number} 履歴の番号（お知らせの「元に戻す」で、その操作を指すため）。変わらなければ 0
+ */
+function update(next, label = '変更', { ui = false } = {}) {
+  if (next === doc) return 0;
+  const id = ++historySeq;
+  past.push({ id, label, state: snapshot(ui) });
+  if (past.length > HISTORY_LIMIT) past.shift();
+  future = [];
+  doc = pruneSources(next).doc;
   if (doc.pages.length === 0) easyStep = 'confirm';
+  collectSources();
   render();
   saveStateSoon();
+  return id;
+}
+
+/** 元に戻す。戻したら true */
+function undo() {
+  const entry = past.pop();
+  if (!entry) return false;
+  future.push({ id: entry.id, label: entry.label, state: snapshot(Boolean(entry.state.ui)) });
+  restoreSnapshot(entry.state);
+  toast(`元に戻しました（${entry.label}）`, 'info', { action: { label: 'やり直す', run: redo }, duration: 4000 });
+  return true;
+}
+
+/** 元に戻した操作を、もう一度行う */
+function redo() {
+  const entry = future.pop();
+  if (!entry) return false;
+  past.push({ id: entry.id, label: entry.label, state: snapshot(Boolean(entry.state.ui)) });
+  restoreSnapshot(entry.state);
+  toast(`やり直しました（${entry.label}）`);
+  return true;
+}
+
+/** お知らせの「元に戻す」：そのあとに別の操作をしていたら、まちがって別の操作を戻さないようにする */
+function undoEntry(id) {
+  if (past.at(-1)?.id === id) undo();
+  else toast('ほかの操作をしたあとなので、上の「元に戻す」ボタンで順に戻してください');
+}
+
+function restoreSnapshot({ doc: previous, ui }) {
+  doc = previous;
+  if (ui) els.fileName.value = ui.fileName;
+  if (doc.pages.length === 0) easyStep = 'confirm';
+  collectSources();
+  if (ui) setStep(ui.step);
+  else render();
+  saveStateNow();
+}
+
+let knownSources = new Set(); // 今のページリストと履歴のどこかで使っている元データ
+
+/** 今のページリストにも履歴にもない元データを、端末から消す */
+function collectSources() {
+  const keep = new Set();
+  for (const state of [doc, ...past.map((e) => e.state.doc), ...future.map((e) => e.state.doc)]) {
+    for (const id of Object.keys(state.sources)) keep.add(id);
+  }
+  for (const id of knownSources) if (!keep.has(id)) forgetSource(id);
+  knownSources = keep;
 }
 
 function forgetSource(sourceId) {
@@ -268,7 +347,7 @@ function addFiles(fileList) {
       }
     } finally {
       hideBusy();
-      update(next);
+      update(next, '追加');
       setStep('confirm');
     }
     if (errors.length > 0) toast(errors.join('\n'), 'error');
@@ -343,7 +422,7 @@ function notifyAutoCorrected(ids) {
         for (const id of ids) {
           if (next.pages.some((p) => p.id === id)) next = setPerspective(next, id, null);
         }
-        update(next);
+        update(next, '補正を外す');
       },
     },
   });
@@ -369,14 +448,14 @@ const camera = createCameraView({
       const name = `撮影_${new Date().toISOString().slice(0, 10).replaceAll('-', '')}_${String(number).padStart(2, '0')}.jpg`;
       const next = await addImage(doc, frame, name);
       easyStep = 'confirm';
-      update(next);
+      update(next, '撮影');
       const pageId = next.pages[next.pages.length - 1].id;
       if (frame.corners) cameraAutoIds.push(pageId);
       return pageId;
     }),
   onUndo: (pageId) =>
     serial(async () => {
-      if (doc.pages.some((p) => p.id === pageId)) update(removePages(doc, [pageId]));
+      if (doc.pages.some((p) => p.id === pageId)) update(removePages(doc, [pageId]), '撮影の取り消し');
       cameraAutoIds = cameraAutoIds.filter((id) => id !== pageId);
     }),
   onDone: () => {
@@ -389,13 +468,29 @@ const camera = createCameraView({
   onBusy: (text) => (text ? showBusy(text) : hideBusy()),
 });
 
+// ---- 変えた内容を捨てるときの確認 ----
+
+const confirmDialog = createConfirmDialog();
+
+/** 補正・注釈・トリミングの画面を、変えた内容を捨てて閉じてよいか確かめる */
+function confirmDiscard(what) {
+  return confirmDialog.ask({
+    title: `${what}の変更を捨てますか？`,
+    message: '「完了」を押していない変更は消えます。',
+    ok: '捨てて閉じる',
+    cancel: '編集に戻る',
+    danger: true,
+  });
+}
+
 // ---- 4点補正 ----
 
 const editor = createPerspectiveEditor({
+  confirmDiscard: () => confirmDiscard('補正'),
   getBlob: (page) => store.get(page.content.sourceId),
   onApply: (pageId, perspective, filter) => {
     if (!doc.pages.some((p) => p.id === pageId)) return;
-    update(setFilter(setPerspective(doc, pageId, perspective), [pageId], filter));
+    update(setFilter(setPerspective(doc, pageId, perspective), [pageId], filter), '4点補正');
     toast(perspective ? '補正しました' : '補正を外しました');
   },
 });
@@ -416,7 +511,7 @@ function toggleDocumentMode(ids) {
     return;
   }
   const on = !targets.every((p) => p.filter === 'document');
-  update(setFilter(doc, targets.map((p) => p.id), on ? 'document' : 'none'));
+  update(setFilter(doc, targets.map((p) => p.id), on ? 'document' : 'none'), '書類モード');
   toast(on ? `${targets.length}ページを書類モードにしました` : `${targets.length}ページの書類モードを外しました`);
 }
 
@@ -437,8 +532,8 @@ async function buildPdf(original, title, progress = showBusy) {
   const { doc: target, images } = await rasterizeRedactions(original, progress);
   const imageTotal = target.pages.filter((p) => p.content.type === 'image').length;
   let imageDone = 0;
-  // PDFの圧縮（詳細モードだけ）。読み込んだPDFの中の大きな画像を縮小し直す
-  const level = mode === 'detail' ? els.compress.value : 'none';
+  // PDFの圧縮。読み込んだPDFの中の大きな画像を縮小し直す（設定は詳細モードで変える。かんたんモードでも同じ設定を使う）
+  const level = els.compress.value;
   const hasPdf = target.pages.some((p) => p.content.type === 'pdf');
   const compress =
     level !== 'none' && hasPdf
@@ -575,24 +670,35 @@ const annotator = createAnnotator({
   renderPage: (page) => renderPageImage(page, store, { maxSide: 1600, format: 'jpeg' }),
   getImageUrl: assetUrl,
   pickImage: () => signatureDialog.open(),
-  onApply: (pageId, annotations) => {
-    if (!doc.pages.some((p) => p.id === pageId)) return;
+  confirmDiscard: () => confirmDiscard('注釈'),
+  // 注釈を変えたページだけが来る。まとめて1つの操作として保存する（「元に戻す」1回で戻せる）
+  onApply: (changes) => {
+    const targets = changes.filter(({ pageId }) => doc.pages.some((p) => p.id === pageId));
+    if (targets.length === 0) return;
     let next = doc;
-    for (const a of annotations) {
-      if (a.type !== 'image' || next.sources[a.sourceId]) continue;
-      const info = pendingAssets.get(a.sourceId);
-      if (!info) continue;
-      next = addSource(next, { id: a.sourceId, kind: 'image', asset: true, name: '署名・印鑑', mimeType: 'image/png', ...info });
-      pendingAssets.delete(a.sourceId);
+    for (const { pageId, annotations } of targets) {
+      for (const a of annotations) {
+        if (a.type !== 'image' || next.sources[a.sourceId]) continue;
+        const info = pendingAssets.get(a.sourceId);
+        if (!info) continue;
+        next = addSource(next, { id: a.sourceId, kind: 'image', asset: true, name: '署名・印鑑', mimeType: 'image/png', ...info });
+        pendingAssets.delete(a.sourceId);
+      }
+      next = setAnnotations(next, pageId, annotations);
     }
-    update(setAnnotations(next, pageId, annotations));
-    toast(annotations.length ? `注釈を保存しました（${annotations.length}個）` : '注釈を外しました');
+    update(next, '注釈');
+    if (targets.length > 1) toast(`${targets.length}ページの注釈を保存しました`);
+    else {
+      const count = targets[0].annotations.length;
+      toast(count ? `注釈を保存しました（${count}個）` : '注釈を外しました');
+    }
   },
 });
 
 // ---- トリミング ----
 
 const cropper = createCropEditor({
+  confirmDiscard: () => confirmDiscard('トリミング'),
   renderPage: (page) => renderPageImage(page, store, { maxSide: 1600, format: 'jpeg' }),
   onApply: (rect, applyToAll) => {
     const targets = (applyToAll ? selectedIds() : [cropTarget]).map((id) => doc.pages.find((p) => p.id === id)).filter(Boolean);
@@ -600,7 +706,7 @@ const cropper = createCropEditor({
     let next = doc;
     // 範囲は画面の向きで決めたので、ページごとの回転に合わせて回転前の向きに戻す
     for (const page of targets) next = setCrop(next, [page.id], rect ? cropFromDisplay(rect, page.rotation) : null);
-    update(next);
+    update(next, 'トリミング');
     toast(rect ? `${targets.length}ページをトリミングしました` : `${targets.length}ページのトリミングを外しました`);
   },
 });
@@ -616,7 +722,7 @@ function openCropper() {
 const layoutDialog = createLayoutDialog({
   getDoc: () => doc,
   onApply: (layout) => {
-    update(setLayout(doc, layout));
+    update(setLayout(doc, layout), '用紙・割付');
     toast(layout ? `用紙・割付を設定しました（${describeLayout(layout)}）` : '用紙・割付を元に戻しました');
   },
   // 見本：最初の1枚分（割付の数だけ）のページをPDFにして、1枚目を画像にする
@@ -675,7 +781,7 @@ async function recognizePages(pageIds) {
     throw error;
   } finally {
     hideBusy();
-    if (done > 0) update(next);
+    if (done > 0) update(next, '文字認識');
   }
   toast(`${done}ページの文字を読み取りました（PDFを作成すると、文字を検索・コピーできます）`, 'info', { duration: 5000 });
 }
@@ -738,25 +844,46 @@ const propertiesDialog = createPropertiesDialog({
   getDoc: () => doc,
   getDefaultTitle: () => baseFileName(),
   onApply: (properties) => {
-    update(setProperties(doc, properties));
+    update(setProperties(doc, properties), 'プロパティ');
     toast(doc.properties ? 'プロパティを保存しました（PDFを作成するときに書き込みます）' : 'プロパティを外しました');
   },
 });
 
-/** 白紙のページ（A4）を、選んだページの後ろ（選んでいなければ最後）に入れる */
+/**
+ * 白紙のページを、選んだページの後ろ（選んでいなければ最後）に入れる。
+ * 大きさと向きは、すぐ前のページ（画面で見たときの大きさ）にそろえる。分からなければA4。
+ */
 function insertBlank() {
-  const ids = selectedIds();
-  const last = ids.length ? doc.pages.findIndex((p) => p.id === ids[ids.length - 1]) : doc.pages.length - 1;
-  const page = createBlankPage(PAPER_SIZES.A4);
-  update(insertPages(doc, [page], last + 1));
-  toast(`白紙を${last + 2}番目に入れました`);
+  return serial(async () => {
+    const ids = selectedIds();
+    const last = ids.length ? doc.pages.findIndex((p) => p.id === ids[ids.length - 1]) : doc.pages.length - 1;
+    const size = (await neighborSize(doc.pages[last])) ?? PAPER_SIZES.A4;
+    const page = createBlankPage(size);
+    update(insertPages(doc, [page], last + 1), '白紙');
+    toast(`白紙を${last + 2}番目に入れました`);
+  });
 }
 
-/** 選んでいるページ（なければ1ページ目）の注釈を開く */
+/** ページを画面で見たときの大きさ（ポイント）。調べられなければ null */
+async function neighborSize(page) {
+  if (!page) return null;
+  try {
+    const { content } = page;
+    const source = content.type === 'blank' ? null : doc.sources[content.sourceId];
+    const pdfSize =
+      content.type === 'pdf' ? await pdfPageSize(content.sourceId, () => store.bytes(content.sourceId), content.pageIndex) : null;
+    return displayPageSize(page, source, els.paper.value, pdfSize);
+  } catch (error) {
+    console.warn('ページの大きさを調べられませんでした', error);
+    return null;
+  }
+}
+
+/** 注釈の画面を、選んでいるページ（なければ1ページ目）から開く。画面の中で前後のページにも移れる */
 function openAnnotator() {
   const id = selectedIds()[0] ?? doc.pages[0]?.id;
-  const page = doc.pages.find((p) => p.id === id);
-  if (page) annotator.open(page);
+  const index = doc.pages.findIndex((p) => p.id === id);
+  if (index >= 0) annotator.open(doc.pages, index);
 }
 
 // ---- 書き込み（ページ番号・ヘッダー/フッター・透かし・スタンプ） ----
@@ -765,7 +892,7 @@ let markPreviewCount = 0;
 const marksDialog = createMarksDialog({
   getDoc: () => doc,
   onApply: (marks) => {
-    update(setMarks(doc, marks));
+    update(setMarks(doc, marks), '書き込み');
     toast(marks ? `書き込みを設定しました（${describeMarks(marks).join('・')}）` : '書き込みを外しました');
   },
   // 見本：1ページだけPDFにして、画像にする（表紙を数えないときは2ページ目）
@@ -800,7 +927,7 @@ const formsDialog = createFormsDialog({
   getBytes: (sourceId) => store.bytes(sourceId),
   onApply: (sourceId, values) => {
     if (!doc.sources[sourceId]) return;
-    update(setFormValues(doc, sourceId, values));
+    update(setFormValues(doc, sourceId, values), 'フォーム入力');
     const n = Object.keys(values).length;
     toast(n > 0 ? `フォームの入力を保存しました（${n}か所）。PDFを作成するときに書き込みます` : 'フォームの入力を外しました');
   },
@@ -837,7 +964,7 @@ function deliver(blob, fileName, { summary }) {
   downloadBlob(blob, fileName);
   const message = `「${fileName}」をダウンロードしました（${summary}・${formatBytes(blob.size)}）`;
   if (mode === 'detail') toast(message, 'info', { duration: 4000 });
-  else showDone('保存しました', message);
+  else showDone('ダウンロードしました', `「${fileName}」（${summary}・${formatBytes(blob.size)}）`);
 }
 
 /** 保存が終わったことを、ダイアログで知らせる */
@@ -854,62 +981,29 @@ function downloadAgain() {
   toast(`「${lastExport.fileName}」をもう一度ダウンロードしました`);
 }
 
-// ---- 最初からやり直す（数秒間は元に戻せる） ----
+// ---- 最初からやり直す・削除（「元に戻す」で取り消せる） ----
 
-let undoState = null; // { doc, fileName, step, timer }
-
-/**
- * ページリストを置き換え、数秒間「元に戻す」を出す（削除・最初からやり直す）。
- * 端末に保存した写真などの中身は、元に戻せる時間が過ぎてから消す。
- */
-function replaceWithUndo(next, message, { step, fileName } = {}) {
-  finalizeUndo();
-  undoState = { doc, fileName: els.fileName.value, step: easyStep, timer: setTimeout(finalizeUndo, UNDO_DURATION) };
-  doc = pruneSources(next).doc;
-  if (fileName !== undefined) els.fileName.value = fileName;
-  setStep(step ?? easyStep);
-  saveStateNow();
-  toast(message, 'info', { action: { label: '元に戻す', run: undoLast }, duration: UNDO_DURATION });
-}
-
+/** すべてのページを消して①に戻る。上の「元に戻す」ボタンやお知らせから、いつでも元に戻せる */
 function restart(message = 'すべて削除しました') {
   if (els.resultDialog.open) els.resultDialog.close();
   if (doc.pages.length === 0) {
-    finalizeUndo();
     setStep('capture');
     return;
   }
   selected.clear();
-  replaceWithUndo(createDocument(), message, { step: 'capture', fileName: '' });
+  const id = update(createDocument(), 'すべて削除', { ui: true });
+  els.fileName.value = '';
+  setStep('capture');
+  saveStateNow();
+  toast(message, 'info', { action: { label: '元に戻す', run: () => undoEntry(id) }, duration: UNDO_DURATION });
 }
 
-/** ページを削除する（数秒間は元に戻せる） */
+/** ページを削除する（元に戻せる） */
 function deletePages(pageIds) {
   if (pageIds.length === 0) return;
   for (const id of pageIds) selected.delete(id);
-  replaceWithUndo(removePages(doc, pageIds), `${pageIds.length}ページを削除しました`);
-}
-
-function undoLast() {
-  if (!undoState) return;
-  clearTimeout(undoState.timer);
-  const { doc: previous, fileName, step } = undoState;
-  undoState = null;
-  doc = previous;
-  els.fileName.value = fileName;
-  setStep(step);
-  saveStateNow();
-  toast('元に戻しました');
-}
-
-function finalizeUndo() {
-  if (!undoState) return;
-  clearTimeout(undoState.timer);
-  const previous = undoState.doc;
-  undoState = null;
-  for (const sourceId of Object.keys(previous.sources)) {
-    if (!doc.sources[sourceId]) forgetSource(sourceId);
-  }
+  const entry = update(removePages(doc, pageIds), '削除');
+  toast(`${pageIds.length}ページを削除しました`, 'info', { action: { label: '元に戻す', run: () => undoEntry(entry) }, duration: UNDO_DURATION });
 }
 
 // ---- 描画 ----
@@ -925,7 +1019,11 @@ function setStep(step) {
   const before = currentStep();
   easyStep = step;
   render();
-  if (currentStep() !== before) scrollTo({ top: 0 });
+  if (currentStep() !== before) {
+    scrollTo({ top: 0 });
+    // 「補正を外す」などのボタン付きのお知らせは、前の段階の画面についてのものなので消す
+    if (els.toast.classList.contains('has-action')) hideToast();
+  }
 }
 
 function render() {
@@ -951,6 +1049,7 @@ function render() {
   els.captureMore.hidden = count === 0;
   els.captureRestart.hidden = count === 0;
   els.captureCount.textContent = String(count);
+  renderHistoryButtons(count);
   els.saveSummary.textContent = `${count}ページをPDFにします`;
   if (!els.fileName.value) els.fileName.placeholder = suggestedFileName();
 
@@ -969,6 +1068,13 @@ function render() {
   els.marksStatus.hidden = marks.length === 0;
   els.marksStatus.textContent = `書き込み：${marks.join('・')}（PDFを作成するときに、すべてのページに書き込みます）`;
   els.protectStatus.hidden = !exportPassword;
+  // かんたんモードには圧縮の欄がないので、圧縮する設定のときは知らせる
+  const compressing = els.compress.value !== 'none' && Object.values(doc.sources).some((source) => source.kind === 'pdf');
+  els.compressStatus.hidden = !(mode === 'easy' && compressing);
+  els.compressStatus.textContent = `PDFの圧縮：${els.compress.selectedOptions[0]?.textContent ?? ''}（詳細モードで変えられます）`;
+  els.updateBannerText.textContent = exportPassword
+    ? '新しいバージョンがあります（更新すると、設定したパスワードは外れます）'
+    : '新しいバージョンがあります';
   const layout = describeLayout(doc.layout);
   els.layoutStatus.hidden = !layout;
   els.layoutStatus.textContent = `用紙・割付：${layout}（PDFを作成するときに並べ直します）`;
@@ -979,6 +1085,9 @@ function render() {
   els.openForms.disabled = !formsDialog.hasForms();
   els.openForms.title = els.openForms.disabled ? '入力欄（フォーム）のあるPDFを読み込むと使えます' : 'PDFの入力欄に文字を入れる';
 
+  // たたんだ書き出し欄の「設定」に、お知らせ（書き込み・パスワードなど）があることを点で示す
+  els.exportDot.hidden = ![els.marksStatus, els.formsStatus, els.layoutStatus, els.protectStatus].some((el) => !el.hidden);
+
   const cards = doc.pages.map((page, index) => renderCard(page, index, count));
   els.grid.replaceChildren(...cards);
   placeVersion();
@@ -987,6 +1096,30 @@ function render() {
 }
 
 let historyReady = false;
+
+/** スマホの詳細モード：書き出し欄の設定（ファイル名・用紙・画質など）を開く・たたむ */
+function toggleExportSettings() {
+  const open = !els.exportBar.classList.contains('expanded');
+  els.exportBar.classList.toggle('expanded', open);
+  els.exportToggle.setAttribute('aria-expanded', String(open));
+  placeVersion();
+}
+
+/** 「元に戻す」「やり直す」ボタン。ページがないとき（すべて削除したあとなど）は、最初の画面にも出す */
+function renderHistoryButtons(count) {
+  const last = past.at(-1);
+  const next = future.at(-1);
+  for (const button of document.querySelectorAll('[data-action="undo"]')) {
+    button.disabled = !last;
+    button.title = last ? `元に戻す：${last.label}（Ctrl+Z）` : '元に戻す';
+  }
+  for (const button of document.querySelectorAll('[data-action="redo"]')) {
+    button.disabled = !next;
+    button.title = next ? `やり直す：${next.label}（Ctrl+Shift+Z）` : 'やり直す';
+  }
+  els.emptyUndo.hidden = !(count === 0 && last);
+  els.emptyUndoLabel.textContent = last ? `元に戻す（${last.label}）` : '';
+}
 
 /** バージョン表示が下のバー（保存へ進む・書き出し）に隠れないよう、バーの高さだけ上げる */
 function placeVersion() {
@@ -1289,8 +1422,13 @@ const preview = createPreview({
 
 /** スマホの「戻る」で閉じられる画面（カメラ・補正画面・ダイアログ）が開いていれば閉じる */
 function closeOverlay() {
+  // 確認のダイアログが出ていれば、「戻る」は「編集に戻る」と同じ
+  if (confirmDialog.isOpen()) {
+    confirmDialog.cancel();
+    return true;
+  }
   if (editor.isOpen()) {
-    editor.close();
+    editor.requestClose();
     return true;
   }
   if (signatureDialog.isOpen()) {
@@ -1298,11 +1436,11 @@ function closeOverlay() {
     return true;
   }
   if (annotator.isOpen()) {
-    annotator.close();
+    annotator.requestClose();
     return true;
   }
   if (cropper.isOpen()) {
-    cropper.close();
+    cropper.requestClose();
     return true;
   }
   if (camera.isOpen()) {
@@ -1346,6 +1484,15 @@ function onAction(action) {
     case 'restart':
       restart();
       break;
+    case 'undo':
+      undo();
+      break;
+    case 'toggle-export':
+      toggleExportSettings();
+      break;
+    case 'redo':
+      redo();
+      break;
     case 'go-confirm':
       goToStep('confirm');
       break;
@@ -1371,7 +1518,7 @@ function onAction(action) {
       selectAllToggle();
       break;
     case 'rotate-selected':
-      if (selected.size > 0) update(rotatePages(doc, selectedIds(), 90));
+      if (selected.size > 0) update(rotatePages(doc, selectedIds(), 90), '回転');
       break;
     case 'delete-selected':
       deletePages(selectedIds());
@@ -1432,13 +1579,13 @@ function onPageOp(op, pageId) {
   if (index < 0) return;
   switch (op) {
     case 'rotate':
-      update(rotatePages(doc, [pageId], 90));
+      update(rotatePages(doc, [pageId], 90), '回転');
       break;
     case 'move-left':
-      update(movePages(doc, [pageId], index - 1));
+      update(movePages(doc, [pageId], index - 1), '移動');
       break;
     case 'move-right':
-      update(movePages(doc, [pageId], index + 1));
+      update(movePages(doc, [pageId], index + 1), '移動');
       break;
     case 'delete':
       deletePages([pageId]);
@@ -1488,7 +1635,7 @@ document.addEventListener('click', (event) => {
 // 選んだページのうちの1枚をドラッグしたときは、選んだページをまとめて動かす
 enableDragReorder(els.grid, (pageId, insertBefore) => {
   const ids = mode === 'detail' && selected.has(pageId) && selected.size > 1 ? selectedIds() : [pageId];
-  update(movePagesBefore(doc, ids, insertBefore));
+  update(movePagesBefore(doc, ids, insertBefore), '並べ替え');
   // 動かしたことがはっきり分かるよう、移動したページを光らせて、何番目になったかを知らせる
   const position = doc.pages.findIndex((p) => ids.includes(p.id)) + 1;
   for (const id of ids) els.grid.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.add('just-moved');
@@ -1523,12 +1670,25 @@ els.workspace.addEventListener('click', (event) => {
   }
 });
 
-// 詳細モードのキーボード操作：Ctrl/⌘+A すべて選択、Delete 削除、Esc 選択を外す、Ctrl/⌘+Z 元に戻す
+// キーボード操作：Ctrl/⌘+Z 元に戻す、Ctrl/⌘+Shift+Z・Ctrl+Y やり直す（両方のモード）
+// 詳細モードでは、Ctrl/⌘+A すべて選択、Delete（Mac の delete キー＝Backspace も）削除、Esc 選択を外す
 document.addEventListener('keydown', (event) => {
-  if (mode !== 'detail' || document.querySelector('dialog[open]') || camera.isOpen() || editor.isOpen() || annotator.isOpen() || cropper.isOpen()) return;
+  if (document.querySelector('dialog[open]') || camera.isOpen() || editor.isOpen() || annotator.isOpen() || cropper.isOpen()) return;
   if (event.target.closest?.('input, select, textarea')) return;
   const mod = event.ctrlKey || event.metaKey;
-  if (mod && event.key.toLowerCase() === 'a' && doc.pages.length > 0) {
+  const key = event.key.toLowerCase();
+  if (mod && (key === 'y' || (key === 'z' && event.shiftKey))) {
+    event.preventDefault();
+    redo();
+    return;
+  }
+  if (mod && key === 'z') {
+    event.preventDefault();
+    if (!undo()) toast('元に戻せる操作はありません');
+    return;
+  }
+  if (mode !== 'detail') return;
+  if (mod && key === 'a' && doc.pages.length > 0) {
     event.preventDefault();
     selected = new Set(doc.pages.map((p) => p.id));
     refreshSelection();
@@ -1538,10 +1698,6 @@ document.addEventListener('keydown', (event) => {
   } else if (event.key === 'Escape' && selected.size > 0) {
     selected.clear();
     refreshSelection();
-  } else if (mod && event.key.toLowerCase() === 'z' && undoState) {
-    event.preventDefault();
-    hideToast();
-    undoLast();
   }
 });
 
@@ -1556,6 +1712,7 @@ for (const input of [els.inputPhotos, els.inputCamera, els.inputFiles]) {
 for (const input of [els.fileName, els.paper, els.quality, els.compress]) {
   input.addEventListener('change', saveStateSoon);
 }
+els.compress.addEventListener('change', render);
 
 // ドラッグ＆ドロップでの追加
 let dragDepth = 0;
@@ -1587,15 +1744,28 @@ document.addEventListener('visibilitychange', () => {
   // ほかのアプリに切り替えている間に、待っている更新を当てておく（戻ったときには新しいバージョン）
   if (updater.ready && canReloadNow()) applyUpdate();
 });
-window.addEventListener('pagehide', () => saveStateNow());
+window.addEventListener('pagehide', () => {
+  saveStateNow();
+  // パスワードは端末に保存しないので、読み込み直すと消える。次に開いたときに、そのことを知らせる
+  if (exportPassword) setSessionFlag(PASSWORD_CLEARED_KEY);
+});
+// 戻る・進むでページがそのまま戻ってきたとき（パスワードも残っている）は、知らせない
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) takeSessionFlag(PASSWORD_CLEARED_KEY);
+});
 
 // ---- 自動アップデート ----
 
 const UPDATED_KEY = 'relapdf:updated';
+const PASSWORD_CLEARED_KEY = 'relapdf:password-cleared';
 
-/** 今すぐ読み込み直しても、作業のじゃまにならないか（カメラ・補正画面・ダイアログ・処理中でない） */
+/**
+ * 今すぐ読み込み直しても、作業のじゃまにならないか（カメラ・補正画面・ダイアログ・処理中でない）。
+ * パスワードを設定している間も、自動では読み込み直さない（読み込み直すとパスワードが消えるため）
+ */
 function canReloadNow() {
   return (
+    !exportPassword &&
     !camera.isOpen() &&
     !editor.isOpen() &&
     !annotator.isOpen() &&
@@ -1608,18 +1778,35 @@ function canReloadNow() {
 const updater = setupUpdater({
   onReady: () => {
     // 作業中でなければすぐに、作業中なら案内を出して、切り替えるタイミングを選んでもらう
-    if (canReloadNow() && (doc.pages.length === 0 || document.hidden)) applyUpdate();
+    // （すべて削除した直後など、ページがなくても「元に戻す」ができるうちは作業中とみなす）
+    const idle = doc.pages.length === 0 && past.length === 0;
+    if (canReloadNow() && (idle || document.hidden)) applyUpdate();
     else els.updateBanner.hidden = false;
   },
   beforeReload: async () => {
     await saveStateNow();
-    try {
-      sessionStorage.setItem(UPDATED_KEY, '1');
-    } catch {
-      // 保存できなくても更新はできる
-    }
+    setSessionFlag(UPDATED_KEY);
   },
 });
+
+function setSessionFlag(key) {
+  try {
+    sessionStorage.setItem(key, '1');
+  } catch {
+    // 保存できなくても動きには困らない（お知らせが出ないだけ）
+  }
+}
+
+/** 印が付いていたら外して true を返す（一度だけ） */
+function takeSessionFlag(key) {
+  try {
+    const flag = sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
+    return flag === '1';
+  } catch {
+    return false;
+  }
+}
 
 function applyUpdate() {
   els.updateBanner.hidden = true;
@@ -1627,16 +1814,6 @@ function applyUpdate() {
   updater.apply();
 }
 
-/** 更新で読み込み直した直後か（一度だけ true） */
-function justUpdated() {
-  try {
-    const flag = sessionStorage.getItem(UPDATED_KEY);
-    sessionStorage.removeItem(UPDATED_KEY);
-    return flag === '1';
-  } catch {
-    return false;
-  }
-}
 
 // ---- ホーム画面への追加 ----
 
@@ -1666,7 +1843,16 @@ historyReady = true;
 applyMode(mode);
 showInstallButtons(install.method);
 
-if (justUpdated()) toast(`最新版（v${APP_VERSION}）に更新しました`);
+knownSources = new Set(Object.keys(doc.sources));
+const updated = takeSessionFlag(UPDATED_KEY);
+if (takeSessionFlag(PASSWORD_CLEARED_KEY)) {
+  // パスワードは端末に保存しないので、読み込み直すと外れる。気づかずにパスワードなしのPDFを作らないよう、はっきり知らせる
+  toast(
+    `${updated ? '新しいバージョンに更新したため、' : '読み込み直したため、'}設定したパスワードが外れました。PDFを作成する前に、もう一度設定してください`,
+    'error',
+    { duration: 10_000, action: { label: '設定する', run: () => protectDialog.open() } },
+  );
+} else if (updated) toast(`最新版（v${APP_VERSION}）に更新しました`);
 else if (doc.pages.length > 0) toast('前回の続きから再開しました');
 
 // 画面テストから状態を確かめるための入り口（アプリの動作には使わない）

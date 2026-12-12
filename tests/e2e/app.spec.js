@@ -36,8 +36,8 @@ async function exportAndDownload(page) {
     await expect(page.locator('#toast')).toContainText('ダウンロードしました');
     await expect(page.locator('#result-dialog')).toBeHidden();
   } else {
-    await expect(page.locator('#done-title')).toHaveText('保存しました');
-    await expect(page.locator('#done-meta')).toContainText('ダウンロードしました');
+    await expect(page.locator('#done-title')).toHaveText('ダウンロードしました');
+    await expect(page.locator('#done-meta')).toContainText('.pdf」');
   }
   const bytes = await readFile(await download.path());
   return { name: download.suggestedFilename(), pdf: await PDFDocument.load(bytes) };
@@ -163,7 +163,7 @@ test('一度開けば、オフラインでも起動してPDFを読み込める',
   expect(pdf.getPageCount()).toBe(3);
 });
 
-test('かんたんモード：作成するとすぐにダウンロードし、「保存しました」から新しく作り直せる', async ({ page }, testInfo) => {
+test('かんたんモード：作成するとすぐにダウンロードし、「ダウンロードしました」から新しく作り直せる', async ({ page }, testInfo) => {
   await page.goto('./');
   await page.click('[data-mode="easy"]');
   await addFiles(page, [fixture('photo-landscape.jpg')], testInfo);
@@ -172,7 +172,9 @@ test('かんたんモード：作成するとすぐにダウンロードし、�
   await expect(page.locator('#next-bar [data-action="export"]')).toHaveText('PDFを作成（ダウンロードします）');
   const [first] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="export"]:visible')]);
   await expect(page.locator('#result-dialog')).toBeVisible();
-  await expect(page.locator('#done-title')).toHaveText('保存しました');
+  await expect(page.locator('#done-title')).toHaveText('ダウンロードしました');
+  // 保存できたか確かめずに消してしまわないよう、目立つボタンは「このまま編集を続ける」
+  await expect(page.locator('#result-dialog .btn.primary')).toHaveText('このまま編集を続ける');
 
   // もう一度ダウンロードできる
   const [again] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="download-again"]')]);
@@ -182,6 +184,9 @@ test('かんたんモード：作成するとすぐにダウンロードし、�
   await expect(page.locator('#result-dialog')).toBeHidden();
   await expect(cards(page)).toHaveCount(0);
   await expect(page.locator('#empty')).toBeVisible();
+  // 新しく作り始めたあとでも、①の「元に戻す」で前のページに戻せる
+  await page.click('#empty-undo');
+  await expect(cards(page)).toHaveCount(1);
 });
 
 test('画面右下にバージョンを表示し、下のバーのボタンと重ならない', async ({ page }, testInfo) => {

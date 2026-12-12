@@ -4,6 +4,7 @@
 // 数字の計算だけで、画像そのものには触らない。
 
 import { PAPER_SIZES } from './page-list.js';
+import { outputSize, toPixels } from './perspective.js';
 
 /** 写真をPDFにするときの用紙。'a4' はA4に収める、'image' は写真の縦横比のまま */
 export const PAPER_MODES = Object.freeze(['a4', 'image']);
@@ -74,6 +75,31 @@ export function fitLongSide(width, height, maxLongSide = MAX_SOURCE_LONG_SIDE) {
   if (!(width > 0 && height > 0)) throw new Error('画像の大きさが不正です');
   const scale = Math.min(1, maxLongSide / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+/**
+ * ページを画面で見たときの大きさ（ポイント。ユーザーの回転をかけた向き）。白紙を前のページにそろえるときに使う。
+ * @param {object} page ページリストのページ
+ * @param {object|null} source そのページの元データ（写真のページでは width・height を使う）
+ * @param {string} paper 写真の用紙（'a4' | 'image'）
+ * @param {{width: number, height: number}|null} pdfSize PDFのページの大きさ（PDFにもともと付いている回転をかけた向き）
+ * @returns {{width: number, height: number} | null} 分からないときは null
+ */
+export function displayPageSize(page, source, paper = 'a4', pdfSize = null) {
+  let size = null;
+  const { content } = page;
+  if (content.type === 'blank') size = { width: content.width, height: content.height };
+  else if (content.type === 'pdf') size = pdfSize;
+  else if (source?.width > 0 && source?.height > 0) {
+    const natural = page.perspective
+      ? outputSize(toPixels(page.perspective.corners, source.width, source.height), page.perspective.aspect)
+      : { width: source.width, height: source.height };
+    const placed = imagePageLayout(natural.width, natural.height, paper);
+    size = { width: placed.pageWidth, height: placed.pageHeight };
+  }
+  if (!(size?.width > 0 && size?.height > 0)) return null;
+  const sideways = page.rotation === 90 || page.rotation === 270;
+  return sideways ? { width: size.height, height: size.width } : { width: size.width, height: size.height };
 }
 
 function round2(n) {

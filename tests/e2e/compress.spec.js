@@ -1,5 +1,6 @@
 // 画面テスト：M6（PDFの圧縮：PDFの中の大きな画像を縮小し直す）
 import { test, expect } from '@playwright/test';
+import { openExportSettings } from './helpers.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { PDFDocument, PDFName, PDFRawStream } from '../../vendor/pdf-lib/pdf-lib.esm.min.js';
 
@@ -52,6 +53,7 @@ test('詳細モード：「PDFの圧縮」で、PDFの中の大きな画像を�
   await expect(page.locator('.page-card .thumb img[src^="blob:"]')).toHaveCount(1);
 
   // しない（初期値）：そのまま
+  await openExportSettings(page);
   await expect(page.locator('#compress')).toHaveValue('none');
   const [plain] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="export"]:visible')]);
   expect(await imageWidths(await readFile(await plain.path()))).toEqual([3000]);

@@ -139,6 +139,14 @@ body.mode-easy .empty-actions { flex-direction: column; max-width: 360px; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .toolbar .count { font-weight: 600; }
 .toolbar [data-action="clear"] { margin-right: auto; padding: 0 10px; }
+.history-buttons { display: inline-flex; gap: 0; }
+.btn.icon-only { width: 40px; padding: 0; color: var(--text); }
+.btn.icon-only:disabled { opacity: .3; }
+.btn.empty-undo { margin-top: 20px; }
+/* かんたんモードのスマホ：ページ数・元に戻す・すべて削除・撮る・選ぶを1行に収める */
+body.mode-easy .toolbar { gap: 6px; }
+body.mode-easy .toolbar .btn:not(.subtle) { padding: 0 14px; }
+body.mode-easy .toolbar [data-action="clear"] { padding: 0 6px; }
 .page-grid {
   list-style: none; margin: 0; padding: 0;
   display: grid; gap: 12px;
@@ -318,8 +326,9 @@ dialog .actions { display: flex; flex-direction: column; gap: 10px; }
   opacity: 0; pointer-events: none; transition: opacity .2s;
 }
 .toast.show { opacity: 1; }
-.toast.has-action { pointer-events: auto; display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+.toast.has-action { pointer-events: auto; display: flex; align-items: center; gap: 14px; width: max-content; }
 .toast-action {
+  flex: none; white-space: nowrap;
   border: 0; background: transparent; color: var(--accent-soft); font-weight: 700; font-size: 14px;
   padding: 6px 4px; min-height: 36px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px;
 }
@@ -334,6 +343,7 @@ dialog .actions { display: flex; flex-direction: column; gap: 10px; }
 /* 下のバーが出ているときは、ボタンに重ならないようバーの上に出す */
 body.has-bottom-bar .toast { bottom: calc(var(--bottom-bar, 0px) + 16px); }
 .toast.error { background: var(--danger); color: #fff; }
+.toast.error .toast-action { color: #fff; }
 .drop-overlay {
   position: fixed; inset: 12px; z-index: 40; display: grid; place-items: center;
   border: 3px dashed var(--accent); border-radius: 20px;
@@ -371,6 +381,27 @@ dialog .note { margin: 0 0 16px; font-size: 13px; color: var(--text-muted); }
 @media (max-width: 600px) {
   .tool-group { grid-template-columns: 1fr; gap: 4px; }
   .tool-label { padding-top: 2px; }
+  /* スマホでは、ボタンを折り返さずに横に並べて、横にスクロールする（縦に場所を取らないように） */
+  .tool-group .tool-buttons {
+    flex-wrap: nowrap; overflow-x: auto; margin: 0 -10px; padding: 0 10px 2px;
+    scrollbar-width: none; overscroll-behavior-x: contain;
+  }
+  .tool-group .tool-buttons::-webkit-scrollbar { display: none; }
+}
+/* 書き出し欄をたたむボタン（スマホの詳細モードだけ） */
+.export-toggle { display: none; position: relative; padding: 0 10px; color: var(--text); }
+.export-toggle svg { transition: transform .15s; }
+.export-bar.expanded .export-toggle svg { transform: rotate(180deg); }
+.export-dot { position: absolute; top: 8px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+@media (max-width: 600px) {
+  body.mode-detail .export-toggle { display: inline-flex; }
+  body.mode-detail .export-bar:not(.expanded) .field,
+  body.mode-detail .export-bar:not(.expanded) .hint { display: none; }
+  body.mode-detail .export-bar { padding-top: 8px; padding-bottom: calc(8px + var(--safe-bottom)); }
+  body.mode-detail .export-bar .inner { align-items: center; }
+  body.mode-detail .export-bar.expanded .export-toggle { flex-basis: 100%; justify-content: flex-start; }
+  body.mode-detail .export-bar.expanded .btn.primary { flex-basis: 100%; }
+  body.mode-detail .export-bar .btn.primary { flex: 1; min-width: 0; padding: 0 10px; font-size: 15px; }
 }
 .btn.danger-text { color: var(--danger); }
 .page-card { position: relative; }
@@ -405,6 +436,10 @@ body.mode-detail .page-card { cursor: default; user-select: none; -webkit-user-s
 .inline-number { width: 72px; }
 .form-error { margin: 0; min-height: 1em; color: var(--danger); font-size: 14px; }
 dialog .actions.row { flex-direction: row; justify-content: flex-end; }
+.confirm-dialog { z-index: 80; }
+.confirm-dialog .meta { margin: 8px 0 20px; }
+.confirm-dialog .actions.row { flex-wrap: wrap; }
+.btn.primary.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 @font-face { font-family: "RelaPDF Gothic"; src: url("vendor/fonts/BIZUDGothic-Regular.ttf") format("truetype"); font-display: swap; }
 .annotator .ann-text { font-family: "RelaPDF Gothic", sans-serif; }
 .annotator-tools { display: grid; gap: 6px; padding: 0 10px 6px; }
@@ -426,6 +461,11 @@ dialog .actions.row { flex-direction: row; justify-content: flex-end; }
 .cropper.loading .cropper-page { visibility: hidden; }
 .cropper .crop-frame { fill: transparent; cursor: move; }
 .annotator-stage { display: grid; place-items: center; padding: 8px; }
+.annotator-bottom { padding-top: 4px; }
+.annotator-bottom .btn.subtle { color: #c5cdd9; padding: 0 10px; }
+.annotator-bottom .btn.subtle:disabled { opacity: .35; }
+.annotator-nav { display: flex; align-items: center; gap: 4px; margin-left: auto; font-size: 14px; color: #c5cdd9; }
+.annotator-nav[hidden] { display: none; }
 .annotator-stage #annotator-page { position: absolute; display: block; max-width: none; background: #fff; }
 .annotator-stage #annotator-svg { position: absolute; inset: auto; overflow: visible; }
 .annotator.loading #annotator-page { visibility: hidden; }
@@ -664,7 +704,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
 </header>
 
 <div id="update-banner" class="update-banner" role="status" hidden>
-  <span>新しいバージョンがあります</span>
+  <span id="update-banner-text">新しいバージョンがあります</span>
   <button type="button" class="btn primary" data-action="apply-update">更新する</button>
 </div>
 
@@ -689,6 +729,8 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
       <button type="button" class="btn primary big detail-only" data-action="pick-files">ファイルを選ぶ</button>
       <button type="button" class="btn subtle easy-only" data-action="os-camera">端末のカメラアプリで撮る</button>
     </div>
+    <!-- すべて削除したあとなど、ページがないときでも元に戻せるように -->
+    <button type="button" class="btn empty-undo" data-action="undo" id="empty-undo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="empty-undo-label"></span></button>
     <button type="button" class="btn subtle restart-corner easy-only" data-action="restart" id="capture-restart" hidden>最初からやり直す</button>
     <p class="privacy">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
@@ -703,6 +745,11 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
   <section id="workspace" hidden>
     <div class="toolbar">
       <span class="count" id="page-count"></span>
+      <span class="history-buttons">
+        <button type="button" class="btn subtle icon-only" data-action="undo" aria-label="元に戻す" title="元に戻す" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+        <!-- かんたんモードは画面の幅が狭いので「やり直す」は出さない（元に戻したときのお知らせから、やり直せる） -->
+        <button type="button" class="btn subtle icon-only detail-only" data-action="redo" aria-label="やり直す" title="やり直す" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+      </span>
       <button type="button" class="btn subtle" data-action="clear">すべて削除</button>
       <button type="button" class="btn easy-only" data-action="camera">撮る</button>
       <button type="button" class="btn easy-only" data-action="pick-photos">選ぶ</button>
@@ -765,7 +812,11 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
       <h2>保存する</h2>
       <p id="save-summary"></p>
     </div>
-    <label class="field grow">ファイル名
+    <!-- スマホの詳細モードでは、ページが見えるよう設定をたたみ、このボタンで開く -->
+    <button type="button" class="btn subtle export-toggle detail-only" data-action="toggle-export" aria-expanded="false" aria-controls="export-settings" id="export-toggle">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>設定<span class="export-dot" id="export-dot" hidden aria-label="（お知らせあり）"></span>
+    </button>
+    <label class="field grow" id="export-settings">ファイル名
       <input id="file-name" type="text" autocomplete="off" enterkeyhint="done">
     </label>
     <label class="field">写真の用紙
@@ -791,6 +842,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
     <p class="hint marks-status" id="marks-status" hidden></p>
     <p class="hint marks-status" id="forms-status" hidden></p>
     <p class="hint marks-status" id="layout-status" hidden></p>
+    <p class="hint marks-status" id="compress-status" hidden></p>
     <p class="hint marks-status" id="protect-status" hidden>パスワード：設定済み（PDFを作成するときにかけます。アプリを閉じると消えます）</p>
     <!-- かんたんモードでは、画面下のバー（親指で押しやすい場所）に「PDFを作成」を出す -->
     <button type="button" class="btn primary detail-only" data-action="export">PDFを作成（ダウンロードします）</button>
@@ -902,6 +954,15 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
     <textarea id="annotator-text" class="annotator-text" hidden rows="1" placeholder="文字を入力"></textarea>
     <div class="spinner editor-spinner"></div>
   </div>
+  <!-- 親指の届く画面の下に、「1つ戻す」と前後のページへの移動を置く -->
+  <div class="editor-bottom annotator-bottom">
+    <button type="button" class="btn subtle" data-annot="undo" disabled title="直前の変更を取り消す（Ctrl+Z）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>1つ戻す</button>
+    <div class="annotator-nav" id="annotator-nav" hidden>
+      <button type="button" class="btn subtle" data-annot="prev">‹ 前へ</button>
+      <span id="annotator-page-label" aria-live="polite"></span>
+      <button type="button" class="btn subtle" data-annot="next">次へ ›</button>
+    </div>
+  </div>
 </div>
 
 <div id="cropper" class="editor cropper" hidden role="dialog" aria-modal="true" aria-labelledby="cropper-title">
@@ -970,11 +1031,13 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
 <dialog id="result-dialog" aria-labelledby="done-title">
   <div id="result-done" class="done">
     <div class="done-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
-    <h2 id="done-title" tabindex="-1">保存しました</h2>
+    <h2 id="done-title" tabindex="-1">ダウンロードしました</h2>
     <p class="meta" id="done-meta"></p>
+    <!-- 本当に保存できたかは、アプリからは分からない（iPhoneなど）。確かめる前に「新しく作る」で消してしまわないように -->
+    <p class="note done-note">端末の「ファイル」アプリやダウンロードの一覧に入ったか、確かめてから「新しく作る」を押してください。</p>
     <div class="actions">
-      <button type="button" class="btn primary" data-action="new-document">新しく作る</button>
-      <button type="button" class="btn" data-action="close-result">このまま編集を続ける</button>
+      <button type="button" class="btn primary" data-action="close-result">このまま編集を続ける</button>
+      <button type="button" class="btn" data-action="new-document">新しく作る</button>
       <button type="button" class="btn subtle" data-action="download-again">もう一度ダウンロードする</button>
     </div>
   </div>
@@ -1280,6 +1343,15 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
     <img id="preview-img" alt="">
     <div class="spinner preview-spinner"></div>
     <button type="button" class="preview-nav" id="preview-next" data-preview="next" aria-label="次のページ">›</button>
+  </div>
+</dialog>
+
+<dialog id="confirm-dialog" class="tool-dialog confirm-dialog" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p class="meta" id="confirm-message"></p>
+  <div class="actions row">
+    <button type="button" class="btn" data-confirm="cancel" id="confirm-cancel"></button>
+    <button type="button" class="btn primary" data-confirm="ok" id="confirm-ok"></button>
   </div>
 </dialog>
 

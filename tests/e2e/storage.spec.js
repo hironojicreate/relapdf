@@ -30,18 +30,35 @@ async function addPhotos(page, count) {
   await expect.poll(() => storedSources(page)).toBe(count);
 }
 
-test('ページを削除すると、元に戻せる時間が過ぎたあと、端末に保存した中身も消える', async ({ page }) => {
+test('削除したページの中身は、元に戻せる間は端末に残し、読み込み直したら消す', async ({ page }) => {
   await addPhotos(page, 2);
   await cards(page).nth(0).locator('[data-op="delete"]').click();
   await expect(cards(page)).toHaveCount(1);
-  expect(await storedSources(page)).toBe(2); // 「元に戻す」を押せる間は残す
-  await expect.poll(() => storedSources(page), { timeout: 10_000 }).toBe(1);
+  await page.waitForTimeout(500);
+  expect(await storedSources(page)).toBe(2); // 「元に戻す」で戻せる間は残す
+  // 元に戻すと、写真も戻る
+  await page.click('#workspace [data-action="undo"]');
+  await expect(cards(page)).toHaveCount(2);
+  await expect(page.locator('.page-card .thumb img[src^="blob:"]')).toHaveCount(2);
 
-  // 最初からやり直すと、すべて消える
+  // もう一度削除して読み込み直すと（履歴は消える）、使っていない中身は消える
+  await cards(page).nth(0).locator('[data-op="delete"]').click();
+  await expect(cards(page)).toHaveCount(1);
+  await page.evaluate(() => window.__relapdf.flushSave());
+  await page.reload();
+  await expect(cards(page)).toHaveCount(1);
+  await expect.poll(() => storedSources(page)).toBe(1);
+
+  // 最初からやり直しても元に戻せる間は残し、読み込み直したら消す
   await page.click('[data-action="go-save"]');
   await page.click('#export-bar [data-action="restart"]');
   await expect(cards(page)).toHaveCount(0);
-  await expect.poll(() => storedSources(page), { timeout: 10_000 }).toBe(0);
+  await page.waitForTimeout(500);
+  expect(await storedSources(page)).toBe(1);
+  await page.evaluate(() => window.__relapdf.flushSave());
+  await page.reload();
+  await expect(page.locator('#empty')).toBeVisible();
+  await expect.poll(() => storedSources(page)).toBe(0);
 });
 
 test('作業の記録がないのに中身だけ残っていたら、起動したときに消す', async ({ page }) => {

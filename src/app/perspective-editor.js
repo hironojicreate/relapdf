@@ -23,8 +23,9 @@ const HINT = '書類の四隅に、丸を合わせてください';
  * @param {object} options
  * @param {(page: object) => Promise<Blob>} options.getBlob 写真の中身を返す
  * @param {(pageId: string, perspective: object|null, filter: string) => void} options.onApply 「完了」「補正しない」を押したとき
+ * @param {() => Promise<boolean>} [options.confirmDiscard] 変えた内容を捨てて閉じてよいか、確かめる
  */
-export function createPerspectiveEditor({ getBlob, onApply }) {
+export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = async () => true }) {
   const $ = (selector) => document.querySelector(selector);
   const root = $('#editor');
   const stage = $('#editor-stage');
@@ -42,8 +43,13 @@ export function createPerspectiveEditor({ getBlob, onApply }) {
   let box = null; // 画像を表示している位置と大きさ（stage の中、CSSピクセル）
   let drag = null;
   let opening = 0;
+  let initial = null; // 開いたときの状態（変えたかどうかを調べるため）
+
+  const currentState = () => JSON.stringify({ corners, a4: a4Toggle.checked, document: documentToggle.checked });
+  const hasChanges = () => initial !== null && currentState() !== initial;
 
   async function open(target) {
+    initial = null;
     page = target;
     const token = ++opening;
     root.hidden = false;
@@ -59,6 +65,7 @@ export function createPerspectiveEditor({ getBlob, onApply }) {
       base = prepared.canvas;
       detected = prepared.detected;
       if (!page.perspective && detected) setCorners(detected);
+      initial = currentState();
       root.classList.remove('loading');
       layout();
       root.querySelector('[data-editor="apply"]').focus();
@@ -85,6 +92,13 @@ export function createPerspectiveEditor({ getBlob, onApply }) {
 
   function isOpen() {
     return !root.hidden;
+  }
+
+  /** キャンセル・Esc・スマホの「戻る」：変えた内容があれば、捨ててよいか確かめてから閉じる */
+  async function requestClose() {
+    if (!isOpen()) return;
+    if (hasChanges() && !(await confirmDiscard())) return;
+    close();
   }
 
   /** 回転前の向きの四隅（0〜1）を、画面の向きにして表示する */
@@ -308,7 +322,7 @@ export function createPerspectiveEditor({ getBlob, onApply }) {
   root.addEventListener('click', (event) => {
     const action = event.target.closest('[data-editor]')?.dataset.editor;
     if (action === 'apply') apply();
-    else if (action === 'cancel') close();
+    else if (action === 'cancel') requestClose();
     else if (action === 'remove') remove();
     else if (action === 'reset') setCorners(defaultCorners());
     else if (action === 'detect') {
@@ -322,11 +336,14 @@ export function createPerspectiveEditor({ getBlob, onApply }) {
     }
   });
   root.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') close();
+    if (event.key === 'Escape') {
+      event.preventDefault(); // 開いた確認のダイアログが、同じ Esc で閉じないように
+      requestClose();
+    }
   });
   window.addEventListener('resize', layout);
   // 説明の文字が変わって、表示する場所の大きさが変わったときも、位置を合わせ直す
   new ResizeObserver(() => layout()).observe(stage);
 
-  return { open, close, isOpen };
+  return { open, close, requestClose, isOpen };
 }

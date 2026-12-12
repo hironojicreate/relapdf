@@ -4,6 +4,9 @@
 // 注釈は「ユーザーの回転をかける前」のページの座標で持つ（annotations.js）。
 // 画面では、回転前のページの座標（ピクセル）で描いたものを、SVG の transform でページと同じ向きに回して見せる。
 // こうすると、指の位置を回転前の座標に戻すのも getScreenCTM の逆変換だけで済む。
+// 画面の中で前後のページに移れる。見たページの編集中の注釈は覚えておき、「完了」でまとめて保存する
+// （「キャンセル」なら、変えた内容があれば確かめてから、すべて捨てる）。
+// 「1つ戻す」（Ctrl/⌘+Z）で、そのページの直前の変更を取り消せる。
 
 import { ANNOTATION_COLORS, TEXT_SIZES } from '../core/annotations.js';
 import { newId } from '../core/page-list.js';
@@ -21,9 +24,10 @@ const css = (rgb) => `rgb(${rgb.map((v) => Math.round(v * 255)).join(',')})`;
  * @param {(page: object) => Promise<Blob>} deps.renderPage ページの絵（ユーザーの回転をかけた向き）
  * @param {(sourceId: string) => Promise<string>} deps.getImageUrl 画像の注釈の表示用URL
  * @param {() => Promise<{sourceId: string, width: number, height: number} | null>} deps.pickImage 署名・印鑑の画像を選んでもらう
- * @param {(pageId: string, annotations: object[]) => void} deps.onApply 「完了」を押したとき
+ * @param {(changes: {pageId: string, annotations: object[]}[]) => void} deps.onApply 「完了」を押したとき（注釈を変えたページだけ）
+ * @param {() => Promise<boolean>} [deps.confirmDiscard] 変えた内容を捨てて閉じてよいか、確かめる
  */
-export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply }) {
+export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, confirmDiscard = async () => true }) {
   const $ = (selector) => document.querySelector(selector);
   const root = $('#annotator');
   const stage = $('#annotator-stage');
@@ -33,9 +37,18 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
   const hint = $('#annotator-hint');
   const sizeSelect = $('#annotator-size');
   const deleteButton = root.querySelector('[data-annot="delete"]');
+  const undoButton = root.querySelector('[data-annot="undo"]');
+  const nav = $('#annotator-nav');
+  const pageLabel = $('#annotator-page-label');
+  const prevButton = root.querySelector('[data-annot="prev"]');
+  const nextButton = root.querySelector('[data-annot="next"]');
 
+  let pages = []; // 開いたときのページの一覧
+  let index = 0; // 今見ているページの位置
   let page = null;
   let list = []; // 編集中の注釈
+  let undoStack = []; // 今のページの、変える前の注釈（JSON）。「1つ戻す」で使う
+  const edits = new Map(); // 見たページの編集中の注釈 pageId → { list, undo }
   let tool = 'select';
   let color = 'red';
   let selectedId = null;
@@ -46,15 +59,45 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
   const imageUrls = new Map();
   let opening = 0;
 
-  async function open(target) {
-    page = target;
-    const token = ++opening;
-    list = structuredClone(page.annotations ?? []);
-    selectedId = null;
+  /**
+   * @param {object[]} allPages ページの一覧（前後のページに移れるように）
+   * @param {number} startIndex 最初に開くページの位置
+   */
+  function open(allPages, startIndex = 0) {
+    pages = allPages;
+    edits.clear();
+    page = null;
     setTool('select');
     root.hidden = false;
-    root.classList.add('loading');
     document.body.classList.add('editor-open');
+    return show(startIndex);
+  }
+
+  /** 見ているページを覚えておく（前後のページに移る前・完了の前） */
+  function keepCurrent() {
+    commitText();
+    if (page) edits.set(page.id, { list, undo: undoStack });
+  }
+
+  /** i 番目のページを開く */
+  async function show(i) {
+    keepCurrent();
+    index = i;
+    page = pages[i];
+    const kept = edits.get(page.id);
+    list = kept ? kept.list : structuredClone(page.annotations ?? []);
+    undoStack = kept ? kept.undo : [];
+    selectedId = null;
+    drag = null;
+    frame = null;
+    svg.innerHTML = '';
+    nav.hidden = pages.length < 2;
+    pageLabel.textContent = `${i + 1} / ${pages.length}ページ`;
+    prevButton.disabled = i === 0;
+    nextButton.disabled = i === pages.length - 1;
+    undoButton.disabled = undoStack.length === 0;
+    const token = ++opening;
+    root.classList.add('loading');
     try {
       const blob = await renderPage(page);
       if (token !== opening) return;
@@ -69,7 +112,9 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
       frame = { view, base: sideways ? { width: view.height, height: view.width } : view, rotation: page.rotation, scale: 1 };
       root.classList.remove('loading');
       layout();
-      root.querySelector('[data-annot="apply"]').focus();
+      if (!root.contains(document.activeElement) || document.activeElement === document.body) {
+        root.querySelector('[data-annot="apply"]').focus();
+      }
     } catch (error) {
       console.error(error);
       close();
@@ -82,6 +127,9 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
     root.hidden = true;
     document.body.classList.remove('editor-open');
     page = null;
+    pages = [];
+    edits.clear();
+    undoStack = [];
     frame = null;
     drag = null;
     svg.innerHTML = '';
@@ -91,6 +139,57 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
   }
 
   const isOpen = () => !root.hidden;
+
+  /** 保存するときの注釈（空の文字は外す） */
+  const cleaned = (items) => items.filter((a) => (a.type === 'text' ? a.text.trim() : true));
+
+  /** 注釈を変えたページ */
+  function changedPages() {
+    keepCurrent();
+    const changes = [];
+    for (const p of pages) {
+      const kept = edits.get(p.id);
+      if (!kept) continue;
+      const annotations = cleaned(kept.list);
+      if (JSON.stringify(annotations) !== JSON.stringify(p.annotations ?? [])) changes.push({ pageId: p.id, annotations });
+    }
+    return changes;
+  }
+
+  /** キャンセル・Esc・スマホの「戻る」：変えた内容があれば、捨ててよいか確かめてから閉じる */
+  async function requestClose() {
+    if (!isOpen()) return;
+    if (changedPages().length > 0 && !(await confirmDiscard())) return;
+    close();
+  }
+
+  /**
+   * 注釈を変える操作をする。変わったら、変える前の状態を「1つ戻す」のために取っておく。
+   * @param {() => void} change
+   */
+  function record(change) {
+    const before = JSON.stringify(list);
+    change();
+    remember(before);
+  }
+
+  /** 変える前の状態 before と今が違えば、「1つ戻す」のために取っておく */
+  function remember(before) {
+    if (JSON.stringify(list) === before) return;
+    undoStack.push(before);
+    undoButton.disabled = false;
+  }
+
+  /** 1つ戻す（今のページの直前の変更を取り消す） */
+  function undoLast() {
+    commitText();
+    const before = undoStack.pop();
+    undoButton.disabled = undoStack.length === 0;
+    if (before === undefined) return;
+    list = JSON.parse(before);
+    selectedId = null;
+    draw();
+  }
 
   async function loadImageUrl(sourceId) {
     if (!imageUrls.has(sourceId)) imageUrls.set(sourceId, await getImageUrl(sourceId));
@@ -285,7 +384,7 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
     if (!applyToSelected) return;
     const a = list.find((item) => item.id === selectedId);
     if (a?.color && a.type !== 'highlight') {
-      a.color = color;
+      record(() => (a.color = color));
       draw();
     }
   }
@@ -304,17 +403,18 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
     const { width: W, height: H } = frame.base;
     const p = toLocal(event);
     event.preventDefault();
+    const before = JSON.stringify(list); // 「1つ戻す」のため、変える前の状態
 
     if (tool === 'select') {
       const handle = event.target.closest('[data-handle]');
       const item = event.target.closest('.ann');
       if (handle && selectedId) {
-        drag = { kind: handle.dataset.handle, id: selectedId, start: p };
+        drag = { kind: handle.dataset.handle, id: selectedId, start: p, before };
       } else if (item) {
         const wasSelected = selectedId === item.dataset.id;
         if (!wasSelected) select(item.dataset.id);
         const a = list.find((x) => x.id === item.dataset.id);
-        drag = { kind: 'move', id: a.id, start: p, original: structuredClone(a), moved: false, wasSelected };
+        drag = { kind: 'move', id: a.id, start: p, original: structuredClone(a), moved: false, wasSelected, before };
       } else {
         select(null);
         return;
@@ -332,7 +432,7 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
     if (tool === 'line' || tool === 'arrow') Object.assign(a, { x1: p.x / W, y1: p.y / H, x2: p.x / W, y2: p.y / H });
     else Object.assign(a, { x: p.x / W, y: p.y / H, w: 0, h: 0 });
     list.push(a);
-    drag = { kind: 'create', id: a.id, start: p, startEvent: { x: event.clientX, y: event.clientY } };
+    drag = { kind: 'create', id: a.id, start: p, startEvent: { x: event.clientX, y: event.clientY }, before };
     svg.setPointerCapture(event.pointerId);
   });
 
@@ -384,19 +484,23 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
     if (current.kind === 'create') {
       const distance = Math.hypot(event.clientX - current.startEvent.x, event.clientY - current.startEvent.y);
       if (distance < MIN_DRAG) {
-        // 押しただけのときは作らない
+        // 押しただけのときは作らない（「1つ戻す」の対象にもしない）
         list = list.filter((item) => item.id !== current.id);
         hint.textContent = 'なぞって、大きさを決めてください';
         draw();
         return;
       }
+      remember(current.before);
       // 作ったら「選ぶ」に戻し、すぐに動かしたり大きさを変えたりできるようにする
       setTool('select');
       select(current.id);
-    } else if (current.kind === 'move' && !current.moved) {
-      const a = list.find((item) => item.id === current.id);
-      // 選んである文字をもう一度押したら、書き直す
-      if (a?.type === 'text' && current.wasSelected) startText(a.id, a.x, a.y);
+    } else {
+      remember(current.before); // 動かした・大きさを変えた
+      if (current.kind === 'move' && !current.moved) {
+        const a = list.find((item) => item.id === current.id);
+        // 選んである文字をもう一度押したら、書き直す
+        if (a?.type === 'text' && current.wasSelected) startText(a.id, a.x, a.y);
+      }
     }
   };
   svg.addEventListener('pointerup', endDrag);
@@ -435,6 +539,7 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
     if (!editing) return;
     const { id, x, y } = editing;
     editing = null;
+    const before = JSON.stringify(list);
     const value = textBox.value.replace(/\s+$/, '');
     textBox.hidden = true;
     if (id) {
@@ -447,6 +552,7 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
       selectedId = a.id;
       setTool('select');
     }
+    remember(before);
     draw();
   }
 
@@ -490,25 +596,23 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
     const x = center.x - (right[0] * cw) / 2 - (down[0] * ch) / 2;
     const y = center.y - (right[1] * cw) / 2 - (down[1] * ch) / 2;
     const a = { id: newId('ann'), type: 'image', x: x / W, y: y / H, w, h, sourceId: picked.sourceId, rotation };
-    list.push(a);
+    record(() => list.push(a));
     setTool('select');
     select(a.id);
   }
 
   function removeSelected() {
     if (!selectedId) return;
-    list = list.filter((item) => item.id !== selectedId);
+    record(() => (list = list.filter((item) => item.id !== selectedId)));
     selectedId = null;
     draw();
   }
 
   function apply() {
-    commitText();
     if (!page) return;
-    const id = page.id;
-    const result = list.filter((a) => (a.type === 'text' ? a.text.trim() : true));
+    const changes = changedPages();
     close();
-    onApply(id, result);
+    onApply(changes);
   }
 
   root.addEventListener('click', (event) => {
@@ -518,21 +622,32 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
     if (colorButton) return setColor(colorButton.dataset.color);
     const action = event.target.closest('[data-annot]')?.dataset.annot;
     if (action === 'apply') apply();
-    else if (action === 'cancel') close();
+    else if (action === 'cancel') requestClose();
+    else if (action === 'undo') undoLast();
+    else if (action === 'prev' && index > 0) show(index - 1);
+    else if (action === 'next' && index < pages.length - 1) show(index + 1);
     else if (action === 'delete') removeSelected();
     else if (action === 'image') placeImage();
   });
   sizeSelect.addEventListener('change', () => {
     const a = list.find((item) => item.id === selectedId);
     if (a?.type === 'text') {
-      a.size = TEXT_SIZES[sizeSelect.value];
+      record(() => (a.size = TEXT_SIZES[sizeSelect.value]));
       draw();
     }
   });
   root.addEventListener('keydown', (event) => {
-    if (event.target === textBox) return;
-    if (event.key === 'Escape') close();
-    else if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId) {
+    if (event.target === textBox || event.target.closest('select')) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (event.key === 'Escape') {
+      // Esc は、まず選んでいる注釈を外す。何も選んでいなければ閉じる（変えた内容があれば確かめる）
+      event.preventDefault(); // 開いた確認のダイアログが、同じ Esc で閉じないように
+      if (selectedId) select(null);
+      else requestClose();
+    } else if (mod && event.key.toLowerCase() === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      undoLast();
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId) {
       event.preventDefault();
       removeSelected();
     }
@@ -541,7 +656,7 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply })
   // 説明の文字が折り返して、描く場所の大きさが変わったときも、位置を合わせ直す
   new ResizeObserver(() => layout()).observe(stage);
 
-  return { open, close, isOpen };
+  return { open, close, requestClose, isOpen };
 }
 
 const clamp = (v) => Math.min(1.2, Math.max(-0.2, v));

@@ -97,8 +97,20 @@ test('A4比率・キャンセル・補正しない', async ({ page }) => {
   await addPhoto(page);
   await openEditor(page);
   await dragHandle(page, 'c0', 0.05, 0.05);
+  // 動かしたあとのキャンセルは、捨ててよいか確かめる。「編集に戻る」なら閉じない
   await page.click('[data-editor="cancel"]');
+  await expect(page.locator('#confirm-dialog')).toBeVisible();
+  await page.click('#confirm-cancel');
+  await expect(page.locator('#editor')).toBeVisible();
+  await page.click('[data-editor="cancel"]');
+  await page.click('#confirm-ok');
+  await expect(page.locator('#editor')).toBeHidden();
   expect((await pageState(page)).perspective).toBeNull();
+  // 何も変えていなければ、確かめずに閉じる
+  await openEditor(page);
+  await page.click('[data-editor="cancel"]');
+  await expect(page.locator('#confirm-dialog')).toBeHidden();
+  await expect(page.locator('#editor')).toBeHidden();
 
   await openEditor(page);
   await page.locator('#editor-a4').check();

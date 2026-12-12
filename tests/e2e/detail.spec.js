@@ -1,6 +1,7 @@
 // 画面テスト：M4（詳細モード 第1段階）
 // 複数ページの選択と一括操作、取り出す（抽出）・分割・画像にする、大きなプレビュー
 import { test, expect } from '@playwright/test';
+import { openExportSettings } from './helpers.js';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument } from '../../vendor/pdf-lib/pdf-lib.esm.min.js';
 import { unzipSync } from '../../vendor/fflate/fflate.mjs';
@@ -169,6 +170,7 @@ test('取り出す：選んだページだけで新しいPDFを作る', async ({
   await openFiles(page);
   await cards(page).nth(1).click();
   await cards(page).nth(2).click({ modifiers: ['Shift'] });
+  await openExportSettings(page);
   await page.fill('#file-name', '報告書');
   await page.click('[data-action="open-extract"]');
   await expect(page.locator('#tool-title')).toHaveText('ページを取り出す');
@@ -182,6 +184,7 @@ test('取り出す：選んだページだけで新しいPDFを作る', async ({
 
 test('分割：ページ範囲ごと・決まったページ数ずつ。範囲のまちがいはその場で知らせる', async ({ page }) => {
   await openFiles(page);
+  await openExportSettings(page);
   await page.fill('#file-name', '資料');
   await page.click('[data-action="open-split"]');
   await page.fill('#split-ranges', '1-2, 9');
@@ -205,6 +208,7 @@ test('分割：ページ範囲ごと・決まったページ数ずつ。範囲�
 
 test('画像にする：1枚ならそのまま、複数ならZIP。解像度を選べる', async ({ page }) => {
   await openFiles(page);
+  await openExportSettings(page);
   await page.fill('#file-name', 'scan');
   await page.click('[data-action="open-images"]');
   await page.fill('#images-range', '1');
@@ -251,6 +255,7 @@ test('PDFを読み込んだときだけ、しおりが引き継がれない注�
   await page.click('[data-mode="detail"]');
   await page.setInputFiles('#input-files', [fixture('photo-landscape.jpg')]);
   await expect(cards(page)).toHaveCount(1);
+  await openExportSettings(page);
   await expect(page.locator('#merge-hint')).toBeHidden();
   await page.setInputFiles('#input-files', [fixture('sample-3pages.pdf')]);
   await expect(page.locator('#merge-hint')).toBeVisible();

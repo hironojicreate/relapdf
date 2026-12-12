@@ -66,7 +66,7 @@ test('最初からやり直すと①に戻り、「元に戻す」で取り消�
   await expect(page.locator('#toast')).toContainText('元に戻しました');
 });
 
-test('②の「すべて削除」も元に戻せる。時間が過ぎたら端末からも消える', async ({ page }) => {
+test('②の「すべて削除」も元に戻せる。お知らせが消えたあとも①の「元に戻す」で戻せる', async ({ page }) => {
   await startWithPhotos(page);
   await page.click('#workspace [data-action="clear"]');
   expect(await pageCount(page)).toBe(0);
@@ -77,6 +77,18 @@ test('②の「すべて削除」も元に戻せる。時間が過ぎたら端�
   await page.click('#workspace [data-action="clear"]');
   await expect(page.locator('#toast-action')).toBeVisible();
   await expect(page.locator('#toast')).not.toHaveClass(/show/, { timeout: 10_000 });
+  // お知らせが消えても、①に「元に戻す」が出ている
+  await expect(page.locator('#empty-undo')).toBeVisible();
+  await expect(page.locator('#empty-undo')).toContainText('すべて削除');
+  await page.click('#empty-undo');
+  await expect(cards(page)).toHaveCount(2);
+  await expect(page.locator('.page-card .thumb img[src^="blob:"]')).toHaveCount(2);
+
+  // もう一度すべて削除して読み込み直すと、端末からも消える
+  await page.click('#workspace [data-action="clear"]');
+  await page.evaluate(() => window.__relapdf.flushSave());
+  await page.reload();
+  await expect(page.locator('#empty-undo')).toBeHidden();
   const stored = await page.evaluate(
     () =>
       new Promise((resolve) => {
@@ -88,7 +100,6 @@ test('②の「すべて削除」も元に戻せる。時間が過ぎたら端�
       }),
   );
   expect(stored).toBe(0);
-  await page.reload();
   await expect(page.locator('#empty')).toBeVisible();
 });
 
