@@ -11,6 +11,7 @@ import { normalizeMarks } from './marks.js';
 import { normalizeFormValues } from './forms.js';
 import { annotationSourceIds, normalizeAnnotations } from './annotations.js';
 import { normalizeCrop, normalizeLayout } from './imposition.js';
+import { isDefaultToc, normalizeHeadings, normalizeToc } from './outline.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -75,6 +76,9 @@ export function addSource(doc, source) {
   if (source.kind === 'image' && source.asset) normalized.asset = true;
   // PDFに入力欄（フォーム）があれば、その数（フォーム入力のボタンを出すかどうかに使う）
   if (source.kind === 'pdf' && source.formFieldCount > 0) normalized.formFieldCount = source.formFieldCount;
+  // PDFにもともと付いているしおり・リンクの数（目次・しおりの画面で見せる）
+  if (source.kind === 'pdf' && source.outlineCount > 0) normalized.outlineCount = source.outlineCount;
+  if (source.kind === 'pdf' && source.linkCount > 0) normalized.linkCount = source.linkCount;
   if (source.kind === 'image') {
     // 画像の幅・高さは、写真の回転情報（EXIF）を反映したあとの値
     normalized.width = source.width;
@@ -294,6 +298,37 @@ export function setProperties(doc, properties) {
 }
 
 /**
+ * ページの見出し（しおり・目次ページの元）をまとめて置き換える。空の配列のページは見出しを外す。
+ * @param {Record<string, Array<{title: string, level: number}>>} headingsByPage pageId → 見出し。書いていないページはそのまま
+ */
+export function setHeadings(doc, headingsByPage) {
+  const ids = toIdSet(doc, Object.keys(headingsByPage));
+  return mapPages(doc, ids, (page) => {
+    const list = normalizeHeadings(headingsByPage[page.id]);
+    const next = { ...page, headings: list };
+    if (list.length === 0) delete next.headings;
+    return next;
+  });
+}
+
+/** 目次・しおりの設定（元のしおり・リンクを残すか、目次ページ）を設定する。null で初期設定に戻す */
+export function setToc(doc, toc) {
+  assertDocument(doc);
+  if (toc === null || isDefaultToc(toc)) {
+    const next = { ...doc };
+    delete next.toc;
+    return next;
+  }
+  return { ...doc, toc: normalizeToc(toc) };
+}
+
+/** 取り出す・分割で作るファイルには、目次ページは入れない（見出しとしおりは引き継ぐ） */
+function withoutTocPage(doc) {
+  if (!doc.toc?.page?.enabled) return doc;
+  return setToc(doc, { ...doc.toc, page: { ...doc.toc.page, enabled: false } });
+}
+
+/**
  * ページの注釈（文字・図形・署名や印鑑の画像）を置き換える。空の配列で外す。
  * 画像の注釈が使う元データ（asset の画像）は、先に addSource で登録しておく。
  */
@@ -355,7 +390,7 @@ export function pruneSources(doc) {
 export function extractPages(doc, pageIds) {
   const ids = toIdSet(doc, pageIds);
   const pages = doc.pages.filter((p) => ids.has(p.id));
-  return pruneSources({ ...doc, pages }).doc;
+  return withoutTocPage(pruneSources({ ...doc, pages }).doc);
 }
 
 /**
@@ -374,7 +409,7 @@ export function splitDocument(doc, splitBefore) {
   const parts = [];
   for (let i = 0; i < bounds.length - 1; i++) {
     const pages = doc.pages.slice(bounds[i], bounds[i + 1]);
-    parts.push(pruneSources({ ...doc, pages }).doc);
+    parts.push(withoutTocPage(pruneSources({ ...doc, pages }).doc));
   }
   return parts;
 }
@@ -399,6 +434,7 @@ export function validateDocument(doc) {
   if (doc.marks != null) normalizeMarks(doc.marks);
   if (doc.properties != null) normalizeProperties(doc.properties);
   if (doc.layout != null) normalizeLayout(doc.layout);
+  if (doc.toc != null) normalizeToc(doc.toc);
   for (const [sourceId, values] of Object.entries(doc.forms ?? {})) {
     if (doc.sources[sourceId]?.kind !== 'pdf') throw new Error(`フォーム入力の元データが見つかりません: ${sourceId}`);
     normalizeFormValues(values);
@@ -425,6 +461,7 @@ export function validateDocument(doc) {
       }
     }
     if (page.crop !== undefined) normalizeCrop(page.crop);
+    if (page.headings !== undefined) normalizeHeadings(page.headings);
     if (page.ocr !== undefined) normalizeOcr(page.ocr);
     if (page.annotations !== undefined) {
       for (const a of normalizeAnnotations(page.annotations)) {

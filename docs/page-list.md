@@ -12,7 +12,8 @@ RelaPDFの中心となるデータ構造です。実装は `src/core/page-list.j
   },
   pages: [Page, ...],      // ページの並び。この順番がそのまま出力の順番になる
   marks: Marks | null,     // 書き込み（ページ番号など）。なくてもよい（M6で追加。古いデータにはない）
-  forms: { [sourceId]: { 入力欄の名前: 文字 | true/false } }  // フォーム入力。なくてもよい（M6）
+  forms: { [sourceId]: { 入力欄の名前: 文字 | true/false } },  // フォーム入力。なくてもよい（M6）
+  toc: Toc                 // 目次・しおりの設定。なくてもよい（初期設定のときは持たない。v0.8.0）
 }
 ```
 
@@ -42,6 +43,7 @@ RelaPDFの中心となるデータ構造です。実装は `src/core/page-list.j
 | `perspective` | `null` \| Perspective | 4点補正。画像のページだけに使える |
 | `filter` | `'none'` \| `'document'` | 色補正。`'document'` は書類モード（背景を白く・文字をくっきり） |
 | `annotations` | Annotation[]（なくてもよい） | 注釈（文字・図形・署名や印鑑の画像）。下の「Annotation」 |
+| `headings` | `{ title, level: 1\|2\|3 }[]`（なくてもよい） | 見出し（しおり・目次ページの元）。1ページに複数付けられる。level は 1＝大見出し、2＝中見出し、3＝小見出し |
 
 ### content の種類
 
@@ -83,6 +85,25 @@ RelaPDFの中心となるデータ構造です。実装は `src/core/page-list.j
 ## フォーム入力（forms）
 
 読み込んだPDFに入力欄があるとき、入力した値を `forms[sourceId][入力欄の名前]` に持ちます（`src/core/forms.js`）。書き出すときに元のPDFの入力欄へ値を入れ、入力欄を平坦化（ページの中身にする）してからページをコピーします。PDFの Source には、入力欄の数 `formFieldCount` を持ちます。
+
+## Toc（目次・しおり）
+
+`src/core/outline.js`。PDFのしおりは、ページの `headings` と、読み込んだPDFにもともとあるしおりから作ります。
+
+```js
+{
+  keepOriginal: true,  // 読み込んだPDFのしおり・リンクを残す
+  page: {              // 目次ページ
+    enabled: false, title: '目次',
+    style: 'simple'|'classic'|'band'|'side'|'card', color: 'navy'|'blue'|'green'|'wine'|'orange'|'charcoal',
+    columns: 'auto'|'1'|'2', position: 'start'|'after-first', depth: 1|2|3  // 目次に入れる見出しの段
+  }
+}
+```
+
+- 元のしおりは、その前にある自分の見出しの下の段に入れる。同じページに両方あれば、自分の見出しが先
+- 同じページを何度も使っているときは、しおり・リンクは最初のページを指す
+- PDFの Source には、読み込んだときのしおり・リンクの数 `outlineCount`・`linkCount` を持つ（画面に見せるだけ）
 
 ## Marks（書き込み）
 
@@ -130,6 +151,8 @@ PDFを書き出すときに、すべてのページへ書き込む文字の設�
 | `setMarks(doc, marks \| null)` | 書き込みを設定する・外す |
 | `setAnnotations(doc, pageId, annotations)` | ページの注釈を置き換える（空の配列で外す） |
 | `setFormValues(doc, sourceId, values \| null)` | フォーム入力の値を設定する・外す |
+| `setHeadings(doc, { pageId: headings })` | ページの見出しをまとめて置き換える（空の配列で外す） |
+| `setToc(doc, toc \| null)` | 目次・しおりの設定をする（null・初期設定なら持たない） |
 | `pruneSources(doc)` | 使われていない元データを取り除く |
 | `extractPages(doc, pageIds)` | 選んだページを新しいページリストとして取り出す |
 | `splitDocument(doc, splitBefore)` | 指定したページの手前で区切って複数に分ける |

@@ -1,0 +1,118 @@
+// 画面テスト：目次・しおり（見出し・目次ページ・元のしおりとリンクを残す）
+import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { openExportSettings } from './helpers.js';
+
+const fixture = (name) => new URL(`../fixtures/${name}`, import.meta.url).pathname;
+const cards = (page) => page.locator('.page-card');
+
+/** できたPDFのしおり（題名と何ページ目か）と、各ページの文字・リンク */
+async function readPdf(page, bytes) {
+  return page.evaluate(async (b64) => {
+    const pdfjs = await import('/vendor/pdfjs/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
+    const data = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const pdf = await pdfjs.getDocument({ data }).promise;
+    const outline = [];
+    const walk = async (items, level) => {
+      for (const item of items ?? []) {
+        outline.push({ title: item.title, level, page: Array.isArray(item.dest) ? await pdf.getPageIndex(item.dest[0]) : null });
+        await walk(item.items, level + 1);
+      }
+    };
+    await walk(await pdf.getOutline(), 1);
+    const pages = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const p = await pdf.getPage(i);
+      const text = (await p.getTextContent()).items.map((item) => item.str).join(' ');
+      const links = [];
+      for (const a of await p.getAnnotations()) {
+        if (a.subtype === 'Link') links.push(a.url ?? (Array.isArray(a.dest) ? await pdf.getPageIndex(a.dest[0]) : null));
+      }
+      pages.push({ text, links });
+    }
+    return { outline, pages };
+  }, Buffer.from(bytes).toString('base64'));
+}
+
+test('見出しを付けて目次ページを作り、元のPDFのしおり・リンクも残す', async ({ page }) => {
+  await page.goto('./');
+  await page.click('[data-mode="detail"]');
+  await page.setInputFiles('#input-files', [fixture('outline.pdf')]);
+  await expect(page.locator('.page-card .thumb img[src^="blob:"]')).toHaveCount(4);
+
+  // 3ページ目を選んでから開くと、そのページに見出しを足せる
+  await cards(page).nth(2).click();
+  await page.click('[data-action="open-toc"]');
+  const dialog = page.locator('#toc-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#toc-original-count')).toHaveText('（しおり5件・リンク3件）');
+  await expect(dialog.locator('#toc-keep')).toBeChecked();
+  await expect(dialog.locator('#toc-preview-caption')).toHaveText('目次ページを作ると、ここに見本が出ます');
+  await dialog.locator('[data-action="toc-add"]').click();
+  const row = dialog.locator('.toc-row').first();
+  await expect(row.locator('.toc-page')).toHaveValue(await cards(page).nth(2).getAttribute('data-id'));
+  await row.locator('.toc-title').fill('第2部 データ');
+
+  await dialog.locator('[data-toc="enabled"]').check();
+  await dialog.locator('[data-toc="style"]').selectOption('band');
+  await dialog.locator('[data-toc="color"]').selectOption('green');
+  await expect(page.locator('#toc-preview-img')).toHaveAttribute('src', /^blob:/, { timeout: 20_000 });
+  await expect(dialog.locator('#toc-preview-caption')).toHaveText('見本（1ページ目）');
+  await dialog.locator('button[type="submit"]').click();
+  await expect(dialog).toBeHidden();
+  await openExportSettings(page);
+  await expect(page.locator('#toc-status')).toContainText('見出し1件・目次ページ（モダン（色の帯））');
+  await expect(cards(page).nth(2).locator('.badge')).toContainText('見出し');
+
+  // 読み込み直しても残る
+  await page.evaluate(() => window.__relapdf.flushSave());
+  await page.reload();
+  await openExportSettings(page);
+  await expect(page.locator('#toc-status')).toContainText('見出し1件');
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="export"]:visible')]);
+  const result = await readPdf(page, await readFile(await download.path()));
+  expect(result.pages).toHaveLength(5);
+  expect(result.pages[0].text).toContain('目次');
+  expect(result.pages[0].text).toContain('第2部 データ');
+  expect(result.outline.map((e) => [e.title, e.level, e.page])).toEqual([
+    ['目次', 1, 0],
+    ['Chapter 1', 1, 1],
+    ['Section 1.1', 2, 2],
+    ['第2部 データ', 1, 3],
+    ['Chapter 2', 2, 3],
+    ['Section 2.1', 3, 3],
+    ['Appendix', 2, 4],
+  ]);
+  // 元のリンク（3ページ目へ・ウェブ）は、目次ページの分だけずれた行き先になる
+  expect(result.pages[1].links).toEqual([3, 'https://example.com/']);
+  expect(result.pages[2].links).toEqual([3]);
+  // 目次ページの行を押すと、そのページへ（中見出しまで）
+  expect(result.pages[0].links).toEqual([1, 2, 3, 3, 4]);
+});
+
+test('すべて外すと、見出しと目次ページがなくなる', async ({ page }) => {
+  await page.goto('./');
+  await page.click('[data-mode="detail"]');
+  await page.setInputFiles('#input-files', [fixture('sample-3pages.pdf')]);
+  await expect(cards(page)).toHaveCount(3);
+  await page.click('[data-action="open-toc"]');
+  const dialog = page.locator('#toc-dialog');
+  await dialog.locator('[data-action="toc-add"]').click();
+  await dialog.locator('.toc-title').fill('はじめに');
+  await dialog.locator('[data-action="toc-add"]').click();
+  await expect(dialog.locator('.toc-row')).toHaveCount(2);
+  await expect(dialog.locator('.toc-row').nth(1).locator('.toc-page')).toHaveValue(await cards(page).nth(1).getAttribute('data-id'));
+  await dialog.locator('.toc-row').nth(1).locator('[data-action="toc-remove"]').click();
+  await dialog.locator('[data-toc="enabled"]').check();
+  await dialog.locator('button[type="submit"]').click();
+  await openExportSettings(page);
+  await expect(page.locator('#toc-status')).toContainText('見出し1件・目次ページ（シンプル）');
+
+  await page.click('[data-action="open-toc"]');
+  await expect(dialog.locator('.toc-title')).toHaveValue('はじめに');
+  await dialog.locator('[data-action="toc-clear"]').click();
+  await expect(page.locator('#toast')).toContainText('目次・しおりを外しました');
+  await expect(page.locator('#toc-status')).toBeHidden();
+});

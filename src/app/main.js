@@ -29,7 +29,10 @@ import {
   setOcr,
   setPerspective,
   setProperties,
+  setHeadings,
+  setToc,
 } from '../core/page-list.js';
+import { describeToc, normalizeToc } from '../core/outline.js';
 import { describeMarks, hasMarks } from '../core/marks.js';
 import { hasRedactions } from '../core/annotations.js';
 import { COMPRESS_LEVELS } from '../core/compress.js';
@@ -52,6 +55,7 @@ import { createPerspectiveEditor } from './perspective-editor.js';
 import { createStepHistory } from './navigation.js';
 import { createToolsDialog } from './tools-dialog.js';
 import { createMarksDialog } from './marks-dialog.js';
+import { createTocDialog } from './toc-dialog.js';
 import { createFormsDialog } from './forms-dialog.js';
 import { createPropertiesDialog } from './properties-dialog.js';
 import { createOcrDialog } from './ocr-dialog.js';
@@ -107,6 +111,7 @@ const els = {
   selectAllButton: $('#select-all'),
   mergeHint: $('#merge-hint'),
   marksStatus: $('#marks-status'),
+  tocStatus: $('#toc-status'),
   formsStatus: $('#forms-status'),
   layoutStatus: $('#layout-status'),
   protectStatus: $('#protect-status'),
@@ -371,8 +376,17 @@ async function addFile(current, file) {
       unlocked = true;
     }
     const blob = unlocked ? new Blob([bytes], { type: 'application/pdf' }) : file;
-    const { pageCount, formFieldCount } = info;
-    const source = { kind: 'pdf', name: file.name, mimeType: 'application/pdf', byteLength: blob.size, pageCount, formFieldCount };
+    const { pageCount, formFieldCount, outlineCount, linkCount } = info;
+    const source = {
+      kind: 'pdf',
+      name: file.name,
+      mimeType: 'application/pdf',
+      byteLength: blob.size,
+      pageCount,
+      formFieldCount,
+      outlineCount,
+      linkCount,
+    };
     return addSourceWithBlob(current, source, blob);
   }
   if (isImage(file)) {
@@ -595,7 +609,8 @@ async function rasterizeRedactions(target, progress) {
       pageSize: { width: (size.width * 72) / REDACT_DPI, height: (size.height * 72) / REDACT_DPI },
     });
     next = addSource(next, { id: sourceId, kind: 'image', name: '墨消し', ...size });
-    const replaced = { ...page, content: { type: 'image', sourceId, pageIndex: 0 }, perspective: null, filter: 'none' };
+    // outlineOrigin：元のPDFのしおりの行き先を、画像にしたこのページに付け直すため
+    const replaced = { ...page, content: { type: 'image', sourceId, pageIndex: 0 }, outlineOrigin: page.content, perspective: null, filter: 'none' };
     delete replaced.annotations;
     next = { ...next, pages: next.pages.map((p) => (p.id === page.id ? replaced : p)) };
   }
@@ -903,6 +918,43 @@ const marksDialog = createMarksDialog({
   },
 });
 
+// ---- 目次・しおり ----
+
+const tocDialog = createTocDialog({
+  getDoc: () => doc,
+  getSelectedIds: () => selectedIds(),
+  onApply: (headings, toc) => {
+    // 画面を開いている間に消えたページは除く
+    const known = Object.fromEntries(Object.entries(headings).filter(([id]) => doc.pages.some((p) => p.id === id)));
+    update(setToc(setHeadings(doc, known), toc), '目次・しおり');
+    const list = describeToc(doc);
+    toast(list.length ? `目次・しおりを設定しました（${list.join('・')}）` : '目次・しおりを外しました');
+  },
+  // 見本：目次ページだけを画像にする。写真のページは同じ大きさの白紙に置き換えて、早く作る（目次の中身は変わらない）
+  renderPreview: async (headings, toc) => {
+    let draft = setToc(setHeadings(doc, headings), toc);
+    draft = {
+      ...draft,
+      pages: draft.pages.map((page) => {
+        const { annotations, ocr, ...rest } = page;
+        if (page.content.type !== 'image') return rest;
+        return { ...rest, content: { type: 'blank', ...PAPER_SIZES.A4 }, perspective: null, filter: 'none' };
+      }),
+    };
+    let info = null;
+    const bytes = await exportPdf(draft, { ...exportOptions(), onToc: (i) => (info = i) });
+    if (!info) return { url: null, caption: '目次に入れる見出しがありません。見出しを追加してください' };
+    const id = `toc-preview-${++markPreviewCount}`;
+    try {
+      const blob = await renderPdfPage(id, async () => bytes, info.pageIndex, { maxSide: 900 });
+      const more = info.count > 1 ? `、目次は${info.count}ページ` : '';
+      return { url: URL.createObjectURL(blob), caption: `見本（${info.pageIndex + 1}ページ目${more}）` };
+    } finally {
+      closePdf(id);
+    }
+  },
+});
+
 /**
  * 1ページだけ実際にPDFにして、画像にする（書き出したときと同じ見た目の見本）。
  * 書き込み・注釈・フォーム入力も入る。
@@ -1063,7 +1115,11 @@ function render() {
   // 選んでいるページ（詳細モード）：なくなったページは外す
   for (const id of selected) if (!doc.pages.some((p) => p.id === id)) selected.delete(id);
   renderSelectionBar(count);
-  els.mergeHint.hidden = !Object.values(doc.sources).some((source) => source.kind === 'pdf');
+  // 読み込んだPDFのしおり・リンクを残さない設定のときだけ、注意を出す
+  els.mergeHint.hidden = normalizeToc(doc.toc).keepOriginal || !Object.values(doc.sources).some((source) => source.kind === 'pdf');
+  const toc = describeToc(doc);
+  els.tocStatus.hidden = toc.length === 0;
+  els.tocStatus.textContent = `目次・しおり：${toc.join('・')}（PDFを作成するときに入れます）`;
   const marks = describeMarks(doc.marks);
   els.marksStatus.hidden = marks.length === 0;
   els.marksStatus.textContent = `書き込み：${marks.join('・')}（PDFを作成するときに、すべてのページに書き込みます）`;
@@ -1086,7 +1142,7 @@ function render() {
   els.openForms.title = els.openForms.disabled ? '入力欄（フォーム）のあるPDFを読み込むと使えます' : 'PDFの入力欄に文字を入れる';
 
   // たたんだ書き出し欄の「設定」に、お知らせ（書き込み・パスワードなど）があることを点で示す
-  els.exportDot.hidden = ![els.marksStatus, els.formsStatus, els.layoutStatus, els.protectStatus].some((el) => !el.hidden);
+  els.exportDot.hidden = ![els.marksStatus, els.tocStatus, els.formsStatus, els.layoutStatus, els.protectStatus].some((el) => !el.hidden);
 
   const cards = doc.pages.map((page, index) => renderCard(page, index, count));
   els.grid.replaceChildren(...cards);
@@ -1252,6 +1308,7 @@ function renderCard(page, index, count) {
     hasRedactions(page) ? '墨消し' : '',
     page.ocr ? 'OCR' : '',
     page.annotations?.length ? `注釈${page.annotations.length}` : '',
+    page.headings?.length ? '見出し' : '',
   ].filter(Boolean);
   if (badges.length) {
     const badge = document.createElement('span');
@@ -1589,6 +1646,9 @@ function onAction(action) {
       break;
     case 'open-marks':
       marksDialog.open();
+      break;
+    case 'open-toc':
+      tocDialog.open();
       break;
     case 'document-selected':
       toggleDocumentMode(selectedIds());

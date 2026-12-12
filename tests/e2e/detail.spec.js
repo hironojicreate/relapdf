@@ -250,14 +250,16 @@ test('ダブルクリックで大きく表示し、前後のページへ移れ�
   await expect(dialog).toBeHidden();
 });
 
-test('PDFを読み込んだときだけ、しおりが引き継がれない注意を出す', async ({ page }) => {
+test('しおり・リンクを残さない設定にしたときだけ、引き継がない注意を出す', async ({ page }) => {
   await page.goto('./');
   await page.click('[data-mode="detail"]');
-  await page.setInputFiles('#input-files', [fixture('photo-landscape.jpg')]);
-  await expect(cards(page)).toHaveCount(1);
+  await page.setInputFiles('#input-files', [fixture('sample-3pages.pdf')]);
+  await expect(cards(page)).toHaveCount(3);
   await openExportSettings(page);
   await expect(page.locator('#merge-hint')).toBeHidden();
-  await page.setInputFiles('#input-files', [fixture('sample-3pages.pdf')]);
+  await page.click('[data-action="open-toc"]');
+  await page.locator('#toc-keep').uncheck();
+  await page.locator('#toc-dialog button[type="submit"]').click();
   await expect(page.locator('#merge-hint')).toBeVisible();
 });
 

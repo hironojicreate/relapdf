@@ -1,6 +1,6 @@
 // このファイルは scripts/precache.js が自動で作ります。手で編集しないでください。
 self.RELAPDF_PRECACHE = {
-  "version": "b8bf5b33751c",
+  "version": "ca5b0a924ab3",
   "files": [
     "./",
     "./icons/apple-touch-icon.png",
@@ -28,6 +28,7 @@ self.RELAPDF_PRECACHE = {
     "./src/app/preview.js",
     "./src/app/properties-dialog.js",
     "./src/app/signature-dialog.js",
+    "./src/app/toc-dialog.js",
     "./src/app/tools-dialog.js",
     "./src/app/version.js",
     "./src/core/annotations.js",
@@ -39,9 +40,11 @@ self.RELAPDF_PRECACHE = {
     "./src/core/imposition.js",
     "./src/core/layout.js",
     "./src/core/marks.js",
+    "./src/core/outline.js",
     "./src/core/page-list.js",
     "./src/core/page-range.js",
     "./src/core/pdf-export.js",
+    "./src/core/pdf-outline.js",
     "./src/core/perspective.js",
     "./src/web/camera.js",
     "./src/web/canvas-util.js",

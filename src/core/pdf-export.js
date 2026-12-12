@@ -26,6 +26,8 @@ import { fillAndFlatten, readFormFields } from './forms.js';
 import { annotationItems } from './annotations.js';
 import { cropToPageBox, hasLayout, normalizeLayout, planSheets } from './imposition.js';
 import { normalizeRotation } from './page-list.js';
+import { countLinks, finishLinks, addLink, prepareLinks, readLinks, readOutline, writeOutline } from './pdf-outline.js';
+import { layoutTocPages, mergeOutlineEntries, normalizeToc, outlineTree, pageLabel } from './outline.js';
 
 export const APP_NAME = 'RelaPDF';
 
@@ -74,7 +76,16 @@ export async function inspectPdf(bytes) {
     // 入力欄が壊れていても、ページを使うことはできる
     console.warn('PDFの入力欄を読み取れませんでした', error);
   }
-  return { pageCount: pdf.getPageCount(), formFieldCount };
+  // 元のしおり・リンクの数（目次・しおりの画面で見せる）
+  let outlineCount = 0;
+  let linkCount = 0;
+  try {
+    outlineCount = readOutline(pdf).length;
+    linkCount = countLinks(pdf);
+  } catch (error) {
+    console.warn('PDFのしおり・リンクを読み取れませんでした', error);
+  }
+  return { pageCount: pdf.getPageCount(), formFieldCount, outlineCount, linkCount };
 }
 
 /**
@@ -96,17 +107,21 @@ export async function inspectPdf(bytes) {
  *   注釈の画像（署名・印鑑）の中身を返す。画像の注釈があるときだけ呼ぶ
  * @param {{ offset: number, total: number }} [options.markNumbering]
  *   書き込みのページ番号の数え方を変える（見本として一部のページだけ書き出すとき。offset は最初のページが元の何ページ目か）
+ * @param {(info: {pageIndex: number, count: number}) => void} [options.onToc]
+ *   目次ページを入れたとき、出来上がったPDFの何ページ目から何ページ入れたかを知らせる（目次の見本に使う）
  * @returns {Promise<Uint8Array>}
  */
 export async function exportPdf(doc, options) {
-  const { getSourceBytes, getImage, getFont, getAnnotationImage, markNumbering, compress, paper = 'a4', title, date = new Date() } = options;
+  const { getSourceBytes, getImage, getFont, getAnnotationImage, markNumbering, compress, onToc, paper = 'a4', title, date = new Date() } = options;
   if (doc.pages.length === 0) throw new Error('ページがありません');
+  const toc = normalizeToc(doc.toc);
 
-  // 書き出しの順番：ページを作る → 注釈 → トリミング → 用紙サイズの変換・割付 → 書き込み（ページ番号など）
+  // 書き出しの順番：ページを作る → 注釈 → トリミング → リンク・目次ページ → 用紙サイズの変換・割付 → 書き込み（ページ番号など）→ しおり
   const out = await createOutput(doc, { title, date });
 
   // PDFのページは元データごとにまとめてコピーする（フォントなどの共有データを重複させないため）
-  const copied = await copyPdfPages(doc, out, getSourceBytes, getFont);
+  // 元のしおりは、ここで「元のPDFの何ページ目か」として読み取っておく
+  const { copied, outlines } = await copyPdfPages(doc, out, getSourceBytes, getFont, toc.keepOriginal);
   // この時点で out に入っているのは、読み込んだPDFのページの中身だけ（写真はまだ入れていない）
   if (compress) {
     const result = await compressImages(out, compress.level, { recompressJpeg: compress.recompressJpeg });
@@ -180,13 +195,154 @@ export async function exportPdf(doc, options) {
     pdfPage.setCropBox(box.x, box.y, box.width, box.height);
   }
 
-  // 用紙サイズの変換・割付：ページを新しい用紙に並べ直す
-  const result = hasLayout(doc.layout) ? await impose(out, normalizeLayout(doc.layout), doc, { title, date }) : out;
+  // 元のPDFの何ページ目か → 書き出したPDFの何ページ目か（同じページを何度も使っていれば、最初のもの）
+  const firstIndex = new Map();
+  doc.pages.forEach((page, i) => {
+    const origin = page.outlineOrigin ?? page.content;
+    const key = origin.type === 'pdf' ? `${origin.sourceId}:${origin.pageIndex}` : null;
+    if (key && !firstIndex.has(key)) firstIndex.set(key, i);
+  });
+  // 元のPDFの中のリンクに、行き先のページを付け直す（行き先のページを入れていなければ、リンクを外す）
+  finishLinks(
+    out,
+    doc.pages.map((page) =>
+      page.content.type === 'pdf' ? (n) => (n == null ? null : firstIndex.get(`${page.content.sourceId}:${n}`) ?? null) : null,
+    ),
+  );
+
+  // しおりの項目：自分で付けた見出しと、元のPDFのしおり
+  const headings = [];
+  doc.pages.forEach((page, i) => {
+    for (const h of page.headings ?? []) headings.push({ title: h.title, level: h.level, pageIndex: i });
+  });
+  const originals = [];
+  let seq = 0;
+  for (const [sourceId, items] of outlines) {
+    for (const item of items) {
+      const pageIndex = firstIndex.get(`${sourceId}:${item.pageIndex}`);
+      if (pageIndex === undefined) continue; // 行き先のページを入れていない
+      // 画像にしたページ（墨消し）は、位置の座標が変わるので、ページだけを指す
+      const samePage = doc.pages[pageIndex].content.type === 'pdf';
+      originals.push({ ...item, pageIndex, seq: seq++, left: samePage ? item.left : null, top: samePage ? item.top : null });
+    }
+  }
+  let entries = mergeOutlineEntries(headings, originals);
+
+  // 目次ページ
+  const layout = hasLayout(doc.layout) ? normalizeLayout(doc.layout) : null;
+  let tocInfo = null;
+  if (toc.page.enabled) {
+    const result = await insertTocPages(out, entries, toc.page, {
+      font: await fontFor(out),
+      label: (i) => pageLabel(layout ? Math.floor(i / layout.nup) : i, hasMarks(doc.marks) ? normalizeMarks(doc.marks) : null),
+    });
+    if (result) ({ entries, info: tocInfo } = result);
+  }
+
+  // 用紙サイズの変換・割付：ページを新しい用紙に並べ直す（リンクとしおりの行き先も、並べ直した用紙に移す）
+  let result = out;
+  let destOf = (entry) => ({ page: out.getPage(entry.pageIndex), left: entry.left, top: entry.top });
+  if (layout) {
+    const imposed = await impose(out, layout, doc, { title, date });
+    result = imposed.pdf;
+    destOf = (entry) => imposed.destOf(entry.pageIndex, entry);
+    moveLinks(readLinks(out), imposed);
+  }
+  if (tocInfo) onToc?.({ pageIndex: layout ? Math.floor(tocInfo.pageIndex / layout.nup) : tocInfo.pageIndex, count: tocInfo.count });
 
   if (hasMarks(doc.marks)) {
     await drawMarks(result, normalizeMarks(doc.marks), { loadFont: () => fontFor(result), date, numbering: markNumbering });
   }
+
+  // しおり
+  const withDest = (nodes) => nodes.map((node) => ({ ...node, dest: destOf(node.entry), children: withDest(node.children) }));
+  writeOutline(result, withDest(outlineTree(entries)));
   return result.save();
+}
+
+/**
+ * 目次ページを作って入れる。目次に入れる見出しがなければ何もしない（null を返す）。
+ * @returns {Promise<{entries: Array, info: {pageIndex: number, count: number}} | null>}
+ *   entries は、目次ページを入れたあとのページ番号にずらし、目次ページ自体も加えたしおりの項目
+ */
+async function insertTocPages(out, entries, settings, { font, label }) {
+  const listed = entries.filter((e) => e.level <= settings.depth);
+  if (listed.length === 0) return null;
+  const measure = (text, size) => font.widthOfTextAtSize(text, size);
+  const at = settings.position === 'after-first' && out.getPageCount() > 1 ? 1 : 0;
+  // 目次ページの大きさは、最初のページを画面で見たときの大きさにそろえる
+  const first = viewOf(out.getPage(0));
+  const size = { width: first.width, height: first.height };
+  // 目次ページの数は、見出しの数だけで決まる（ページ番号の文字には関係ない）
+  const count = layoutTocPages(
+    listed.map((e) => ({ ...e, label: '' })),
+    { ...size, page: settings, measure },
+  ).length;
+  const shift = (e) => ({ ...e, pageIndex: e.pageIndex >= at ? e.pageIndex + count : e.pageIndex });
+  const moved = entries.map(shift);
+  const shown = moved.filter((e) => e.level <= settings.depth);
+  const pages = layoutTocPages(
+    shown.map((e) => ({ ...e, label: label(e.pageIndex) })),
+    { ...size, page: settings, measure },
+  );
+  const tocPages = pages.map((_, k) => out.insertPage(at + k, [size.width, size.height]));
+  pages.forEach(({ items, links }, k) => {
+    drawTocItems(tocPages[k], items, font);
+    for (const link of links) {
+      const target = shown[link.entry];
+      addLink(out, tocPages[k], link, { page: out.getPage(target.pageIndex), left: target.left, top: target.top });
+    }
+  });
+  // しおりに、目次ページ自体も入れる
+  const tocEntry = { title: settings.title.trim() || '目次', level: 1, pageIndex: at, original: false, left: null, top: null };
+  const index = moved.findIndex((e) => e.pageIndex >= at);
+  const next = [...moved];
+  next.splice(index < 0 ? next.length : index, 0, tocEntry);
+  return { entries: next, info: { pageIndex: at, count } };
+}
+
+/** 目次ページに、文字・四角形・線・丸を描く（目次ページは回転させないので、そのままの座標で描く） */
+function drawTocItems(page, items, font) {
+  for (const item of items) {
+    const color = rgb(...item.color);
+    if (item.type === 'text') page.drawText(item.text, { x: item.x, y: item.y, size: item.size, font, color });
+    else if (item.type === 'rect') page.drawRectangle({ x: item.x, y: item.y, width: item.width, height: item.height, color });
+    else if (item.type === 'circle') page.drawEllipse({ x: item.cx, y: item.cy, xScale: item.r, yScale: item.r, color });
+    else if (item.type === 'line') {
+      page.drawLine({
+        start: { x: item.x1, y: item.y1 },
+        end: { x: item.x2, y: item.y2 },
+        thickness: item.width,
+        color,
+        dashArray: item.dash,
+        lineCap: item.dash ? 1 : 0,
+      });
+    }
+  }
+}
+
+/** ページを画面で見たときの大きさ（回転・トリミングをかけたあと） */
+function viewOf(pdfPage) {
+  const rotation = normalizeRotation(pdfPage.getRotation().angle);
+  const box = pdfPage.getCropBox();
+  const sideways = rotation === 90 || rotation === 270;
+  return { width: sideways ? box.height : box.width, height: sideways ? box.width : box.height, rotation, box };
+}
+
+/** 割付で並べ直した用紙に、元のページのリンクを付け直す */
+function moveLinks(linksByPage, imposed) {
+  linksByPage.forEach((links, i) => {
+    for (const link of links) {
+      const [x1, y1, x2, y2] = link.rect;
+      const a = imposed.toSheet(i, x1, y1);
+      const b = imposed.toSheet(i, x2, y2);
+      if (!a || !b) continue;
+      const rect = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+      const sheet = imposed.pdf.getPage(a.sheet);
+      if (link.uri) addLink(imposed.pdf, sheet, rect, { uri: link.uri });
+      else addLink(imposed.pdf, sheet, rect, imposed.destOf(link.target.pageIndex, link.target));
+    }
+  });
 }
 
 /** 書き出すPDFを作り、作成日やプロパティを入れる */
@@ -209,23 +365,22 @@ async function createOutput(doc, { title, date }) {
 /**
  * ページを、新しい用紙に並べ直したPDFを作る（用紙サイズの変換・割付。imposition.js）。
  * 元のページは、画面で見たときの向き（回転をかけた向き）で置く。
+ * @returns {Promise<{pdf: PDFDocument, toSheet: Function, destOf: Function}>}
+ *   toSheet(i, x, y)：元の i ページ目の座標を、用紙の座標にする（{sheet, x, y}）
+ *   destOf(i, {left, top})：元の i ページ目への行き先を、用紙への行き先にする（リンク・しおり用）
  */
 async function impose(out, layout, doc, meta) {
   // 画像やフォントは、保存するときに初めて書き込まれる。ページを写す前に書き込んでおかないと、写したページから抜け落ちる
   await out.flush();
   const sheetsPdf = await createOutput(doc, meta);
   const pages = out.getPages();
-  const views = pages.map((p) => {
-    const rotation = normalizeRotation(p.getRotation().angle);
-    const box = p.getCropBox();
-    const sideways = rotation === 90 || rotation === 270;
-    return { width: sideways ? box.height : box.width, height: sideways ? box.width : box.height, rotation, box };
-  });
+  const views = pages.map(viewOf);
   const embedded = await sheetsPdf.embedPages(
     pages,
     views.map(({ box }) => ({ left: box.x, bottom: box.y, right: box.x + box.width, top: box.y + box.height })),
   );
-  for (const sheet of planSheets(views, layout)) {
+  const placements = []; // 元のページごとに、どの用紙のどこに置いたか
+  planSheets(views, layout).forEach((sheet, sheetIndex) => {
     const page = sheetsPdf.addPage([sheet.width, sheet.height]);
     for (const cell of sheet.cells) {
       const { box, rotation } = views[cell.index];
@@ -237,12 +392,34 @@ async function impose(out, layout, doc, meta) {
       else if (rotation === 180) (x += w), (y += h);
       else if (rotation === 270) x += h;
       page.drawPage(embedded[cell.index], { x, y, xScale: cell.scale, yScale: cell.scale, rotate: degrees(-rotation) });
+      placements[cell.index] = { sheet: sheetIndex, x, y, scale: cell.scale, rotation, box, cell };
       if (layout.border) {
         page.drawRectangle({ x: cell.x, y: cell.y, width: cell.width, height: cell.height, borderColor: rgb(0.6, 0.6, 0.6), borderWidth: 0.5 });
       }
     }
-  }
-  return sheetsPdf;
+  });
+  const toSheet = (i, px, py) => {
+    const p = placements[i];
+    if (!p) return null;
+    // 元のページの座標 → 写した範囲の左下を原点に → 縮小 → 左に回す（-rotation 度）→ 置いた位置へ
+    const qx = (px - p.box.x) * p.scale;
+    const qy = (py - p.box.y) * p.scale;
+    const rad = (-p.rotation * Math.PI) / 180;
+    const cos = Math.round(Math.cos(rad));
+    const sin = Math.round(Math.sin(rad));
+    return { sheet: p.sheet, x: p.x + qx * cos - qy * sin, y: p.y + qx * sin + qy * cos };
+  };
+  const destOf = (i, { left = null, top = null } = {}) => {
+    const p = placements[i];
+    const page = sheetsPdf.getPage(p.sheet);
+    // 位置が決まっていて、回転していないページなら、その位置へ。そうでなければ、置いた枠の左上へ
+    if (top != null && p.rotation === 0) {
+      const q = toSheet(i, left ?? p.box.x, top);
+      return { page, left: null, top: q.y };
+    }
+    return { page, left: null, top: p.cell.y + p.cell.height };
+  };
+  return { pdf: sheetsPdf, toSheet, destOf };
 }
 
 /** 注釈（文字・図形・署名や印鑑の画像）を描く */
@@ -380,18 +557,51 @@ function drawItems(pdfPage, items, { font, images }) {
   }
 }
 
-async function copyPdfPages(doc, out, getSourceBytes, getFont) {
+/**
+ * PDFのページを、元データごとにまとめてコピーする。
+ * 元のしおりも読み取る（keepOriginal のとき。並びに出てくる順）。リンクは、コピーする前に行き先をしるしておく（pdf-outline.js）。
+ * @returns {Promise<{copied: Map<string, PDFPage>, outlines: Map<string, Array>}>}
+ */
+async function copyPdfPages(doc, out, getSourceBytes, getFont, keepOriginal) {
   const bySource = new Map();
+  const origins = new Set(); // しおりを読むPDF（墨消しで画像にしたページの、元のPDFも）
   for (const page of doc.pages) {
+    const origin = page.outlineOrigin ?? page.content;
+    if (origin.type === 'pdf') origins.add(origin.sourceId);
     if (page.content.type !== 'pdf') continue;
     const list = bySource.get(page.content.sourceId) ?? [];
     list.push(page);
     bySource.set(page.content.sourceId, list);
   }
 
+  const outlines = new Map();
+  const readOriginal = (sourceId, src) => {
+    if (!keepOriginal) return;
+    try {
+      outlines.set(sourceId, readOutline(src));
+    } catch (error) {
+      console.warn('PDFのしおりを読み取れませんでした', error);
+    }
+  };
+  for (const sourceId of origins) {
+    if (!bySource.has(sourceId)) {
+      if (keepOriginal) readOriginal(sourceId, await loadPdf(await getSourceBytes(sourceId)));
+    } else outlines.set(sourceId, []); // 並びの順番を保つため、先に場所を取っておく
+  }
+
   const copied = new Map();
   for (const [sourceId, pages] of bySource) {
     const src = await loadPdf(await getSourceBytes(sourceId));
+    readOriginal(sourceId, src);
+    try {
+      prepareLinks(
+        src,
+        pages.map((p) => p.content.pageIndex),
+        keepOriginal,
+      );
+    } catch (error) {
+      console.warn('PDFのリンクを読み取れませんでした', error);
+    }
     // フォーム入力があれば、入力欄に値を入れて平坦化してからコピーする（forms.js）
     const values = doc.forms?.[sourceId];
     if (values && Object.keys(values).length > 0) {
@@ -406,7 +616,8 @@ async function copyPdfPages(doc, out, getSourceBytes, getFont) {
     );
     pages.forEach((p, i) => copied.set(p.id, result[i]));
   }
-  return copied;
+  if (!keepOriginal) for (const [id, list] of outlines) if (list.length === 0) outlines.delete(id);
+  return { copied, outlines };
 }
 
 async function loadPdf(bytes) {
