@@ -37,6 +37,58 @@ export const TOC_COLUMNS = Object.freeze(['auto', '1', '2']);
 /** 目次ページを入れる場所。after-first は表紙（1ページ目）の次 */
 export const TOC_POSITIONS = Object.freeze(['start', 'after-first']);
 
+/** 「目次に戻る」リンクの場所（画面で見たときの向きで） */
+export const BACK_LINK_POSITIONS = Object.freeze(['top-right', 'top-left', 'bottom-right', 'bottom-left']);
+
+/** 「目次に戻る」リンクの文字の長さの上限 */
+export const BACK_LINK_MAX_LENGTH = 40;
+
+/** 「目次に戻る」リンクの初期設定 */
+export function defaultBackLink() {
+  return { text: '目次に戻る', position: 'top-right' };
+}
+
+/**
+ * 「目次に戻る」リンクの設定を確かめる。文字が空なら初期の文字にする。
+ * @param {{text?: string, position?: string}} backLink
+ */
+export function normalizeBackLink(backLink) {
+  if (!backLink || typeof backLink !== 'object') throw new Error('目次に戻るリンクの設定が不正です');
+  const base = defaultBackLink();
+  const text = String(backLink.text ?? '').replace(/\s+/g, ' ').trim().slice(0, BACK_LINK_MAX_LENGTH) || base.text;
+  const position = backLink.position ?? base.position;
+  if (!BACK_LINK_POSITIONS.includes(position)) throw new Error(`目次に戻るリンクの場所が不正です: ${position}`);
+  return { text, position };
+}
+
+/**
+ * 「目次に戻る」リンクの文字と押せる範囲を、画面で見たときの向きの座標（左下が原点）で求める。
+ * @param {{text: string, position: string}} backLink
+ * @param {{width: number, height: number, measure: (text: string, size: number) => number}} page
+ * @returns {{text: {text: string, x: number, y: number, size: number}, underline: {x1: number, x2: number, y: number, width: number}, rect: {x: number, y: number, width: number, height: number}}}
+ */
+export function backLinkLayout(backLink, { width, height, measure }) {
+  const s = Math.min(width, height) / 595;
+  const size = 10 * s;
+  const margin = 22 * s;
+  const w = measure(backLink.text, size);
+  const [vertical, horizontal] = backLink.position.split('-');
+  const x = horizontal === 'right' ? width - margin - w : margin;
+  const y = vertical === 'top' ? height - margin - size * 0.8 : margin;
+  const pad = 4 * s;
+  return {
+    text: { text: backLink.text, x, y, size },
+    underline: { x1: x, x2: x + w, y: y - 2 * s, width: 0.7 * s },
+    rect: { x: x - pad, y: y - pad, width: w + pad * 2, height: size + pad * 2 },
+  };
+}
+
+/** 見出しの札に出す文字（長ければ始めの数文字に「…」） */
+export function headingBadge(title, max = 8) {
+  const chars = [...title];
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : title;
+}
+
 /** 目次の初期設定 */
 export function defaultToc() {
   return {

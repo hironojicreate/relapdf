@@ -44,6 +44,7 @@ RelaPDFの中心となるデータ構造です。実装は `src/core/page-list.j
 | `filter` | `'none'` \| `'document'` | 色補正。`'document'` は書類モード（背景を白く・文字をくっきり） |
 | `annotations` | Annotation[]（なくてもよい） | 注釈（文字・図形・署名や印鑑の画像）。下の「Annotation」 |
 | `headings` | `{ title, level: 1\|2\|3 }[]`（なくてもよい） | 見出し（しおり・目次ページの元）。1ページに複数付けられる。level は 1＝大見出し、2＝中見出し、3＝小見出し |
+| `backLink` | `{ text, position }`（なくてもよい） | 「目次に戻る」リンク。text は最大40字、position は `'top-right'` \| `'top-left'` \| `'bottom-right'` \| `'bottom-left'`。目次ページがあるときだけPDFに書く |
 
 ### content の種類
 
@@ -153,6 +154,7 @@ PDFを書き出すときに、すべてのページへ書き込む文字の設�
 | `setAnnotations(doc, pageId, annotations)` | ページの注釈を置き換える（空の配列で外す） |
 | `setFormValues(doc, sourceId, values \| null)` | フォーム入力の値を設定する・外す |
 | `setHeadings(doc, { pageId: headings })` | ページの見出しをまとめて置き換える（空の配列で外す） |
+| `setBackLink(doc, pageId, backLink \| null)` | ページの「目次に戻る」リンクを設定する・外す |
 | `setToc(doc, toc \| null)` | 目次・しおりの設定をする（null・初期設定なら持たない） |
 | `pruneSources(doc)` | 使われていない元データを取り除く |
 | `extractPages(doc, pageIds)` | 選んだページを新しいページリストとして取り出す |

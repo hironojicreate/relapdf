@@ -1240,6 +1240,23 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
         <option value="3">小見出し</option>
       </select>
     </label>
+    <fieldset class="mark-section" id="back-link-section">
+      <legend><label class="mark-toggle"><input type="checkbox" id="back-link-enabled">このページに「目次に戻る」リンクを付ける</label></legend>
+      <div class="mark-body">
+        <div class="field-row">
+          <label class="field grow">文字<input type="text" id="back-link-text" autocomplete="off"></label>
+          <label class="field">場所
+            <select id="back-link-position">
+              <option value="top-right">右上</option>
+              <option value="top-left">左上</option>
+              <option value="bottom-right">右下</option>
+              <option value="bottom-left">左下</option>
+            </select>
+          </label>
+        </div>
+        <p class="note marks-hint" id="back-link-note">押すと目次ページへ移ります。目次ページがあるときに、PDFを作成すると入ります。</p>
+      </div>
+    </fieldset>
     <div class="actions row">
       <button type="button" class="btn subtle danger-text marks-clear" data-action="heading-clear">見出しを外す</button>
       <button type="button" class="btn subtle" data-action="heading-cancel">キャンセル</button>

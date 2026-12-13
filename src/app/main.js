@@ -31,9 +31,10 @@ import {
   setPerspective,
   setProperties,
   setHeadings,
+  setBackLink,
   setToc,
 } from '../core/page-list.js';
-import { describeToc, normalizeToc } from '../core/outline.js';
+import { describeToc, headingBadge, normalizeToc } from '../core/outline.js';
 import { describeMarks, hasMarks } from '../core/marks.js';
 import { hasRedactions } from '../core/annotations.js';
 import { COMPRESS_LEVELS } from '../core/compress.js';
@@ -970,7 +971,12 @@ async function renderAsExported(page, { marks = doc.marks, ...render } = {}) {
   const index = doc.pages.indexOf(page);
   // 1ページだけの見本なので、用紙・割付はかけない
   const one = { ...extractPages(doc, [page.id]), marks, layout: null };
-  const bytes = await exportPdf(one, { ...exportOptions(), markNumbering: { offset: index, total: doc.pages.length } });
+  const bytes = await exportPdf(one, {
+    ...exportOptions(),
+    markNumbering: { offset: index, total: doc.pages.length },
+    // 目次ページがあるときは「目次に戻る」も見せる（1ページだけなので、リンクは付けない）
+    showBackLinks: normalizeToc(doc.toc).page.enabled,
+  });
   const id = `exact-preview-${++markPreviewCount}`;
   try {
     return await renderPdfPage(id, async () => bytes, 0, render);
@@ -1316,7 +1322,8 @@ function renderCard(page, index, count) {
     hasRedactions(page) ? '墨消し' : '',
     page.ocr ? 'OCR' : '',
     page.annotations?.length ? `注釈${page.annotations.length}` : '',
-    page.headings?.length ? '見出し' : '',
+    // 見出しの文字（長ければ始めの数文字）。「目次に戻る」リンクがあれば ↩ を付ける
+    page.headings?.length ? `${headingBadge(page.headings[0].title)}${page.backLink ? ' ↩' : ''}` : page.backLink ? '↩' : '',
   ].filter(Boolean);
   if (badges.length) {
     const badge = document.createElement('span');
@@ -1531,6 +1538,7 @@ const preview = createPreview({
     }
     const { page } = item;
     return page.annotations?.length ||
+      (page.backLink && normalizeToc(doc.toc).page.enabled) ||
       page.crop ||
       hasMarks(doc.marks) ||
       (page.content.type === 'pdf' && doc.forms?.[page.content.sourceId])
@@ -1906,12 +1914,14 @@ document.addEventListener('keydown', (event) => {
 window.addEventListener('resize', closeCardMenu);
 
 const headingDialog = createHeadingDialog({
-  onApply: (pageId, heading) => {
+  hasTocPage: () => normalizeToc(doc.toc).page.enabled,
+  onApply: (pageId, heading, backLink) => {
     const page = doc.pages.find((p) => p.id === pageId);
     if (!page) return;
-    // 1つ目の見出しを置き換える（目次・しおりの画面で2つ以上付けたページは、2つ目からはそのまま）
+    // 1つ目の見出しを置き換える（2つ以上付いているページは、2つ目からはそのまま）
     const rest = (page.headings ?? []).slice(1);
-    const next = setHeadings(doc, { [pageId]: heading ? [heading, ...rest] : rest });
+    let next = setHeadings(doc, { [pageId]: heading ? [heading, ...rest] : rest });
+    next = setBackLink(next, pageId, backLink);
     update(next, '見出し');
     if (!heading) {
       toast('見出しを外しました');

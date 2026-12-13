@@ -12,6 +12,8 @@ import {
   normalizeHeadings,
   normalizeToc,
   outlineTree,
+  headingBadge,
+  normalizeBackLink,
   pageLabel,
 } from '../../src/core/outline.js';
 import {
@@ -26,6 +28,7 @@ import {
   removePages,
   rotatePages,
   serializeDocument,
+  setBackLink,
   setHeadings,
   setLayout,
   setMarks,
@@ -298,4 +301,41 @@ test('書き出し：2in1 にまとめても、リンクとしおりの行き先
   for (const l of result.links) {
     assert.ok(l.rect[0] >= 0 && l.rect[2] <= 842 + 0.1 && l.rect[1] >= 0 && l.rect[3] <= 595 + 0.1, JSON.stringify(l.rect));
   }
+});
+
+test('見出しの札：長ければ始めの数文字', () => {
+  assert.equal(headingBadge('第1章 はじめに'), '第1章 はじめに');
+  assert.equal(headingBadge('第2章 とても長い見出しの例'), '第2章 とても長…');
+  assert.deepEqual(normalizeBackLink({ text: '  ' }), { text: '目次に戻る', position: 'top-right' });
+  assert.throws(() => normalizeBackLink({ position: 'middle' }));
+});
+
+test('書き出し：「目次に戻る」リンクは、目次ページがあるときだけ入り、押すと目次ページへ（回転したページも）', async () => {
+  const { doc: base, options } = await setup();
+  let doc = setHeadings(base, { b: [{ title: '第1章', level: 1 }] });
+  doc = setBackLink(doc, 'b', { text: 'もくじへ', position: 'bottom-left' });
+  doc = setBackLink(doc, 'c', { text: '目次に戻る', position: 'top-right' });
+  doc = rotatePages(doc, ['c'], 90);
+  doc = setToc(doc, { keepOriginal: false });
+  // 目次ページがなければ入れない
+  let result = await inspect(await exportPdf(doc, options));
+  assert.equal(result.links.length, 0);
+
+  doc = setToc(doc, { keepOriginal: false, page: { enabled: true, position: 'after-first' } });
+  const bytes = await exportPdf(doc, options);
+  result = await inspect(bytes);
+  // 1ページ目, 目次, b, c, d
+  assert.equal(result.pageCount, 5);
+  const back = result.links.filter((l) => l.page !== 1);
+  assert.deepEqual(back.map((l) => [l.page, l.to]), [[2, 1], [3, 1]]);
+  const pdf = await openPdf(bytes);
+  const text = (await (await pdf.getPage(3)).getTextContent()).items.map((i) => i.str).join('|');
+  assert.match(text, /もくじへ/);
+  // 左下：押せる範囲はページの左下の近く（595×842）
+  const [x1, y1] = back[0].rect;
+  assert.ok(x1 < 60 && y1 < 60, JSON.stringify(back[0].rect));
+  // 右に90度回したページの右上は、回転前のページでは左上（右に回すと、左上の角が右上に来る）
+  const r = back[1].rect;
+  assert.ok(r[0] < 60 && r[3] > 780, JSON.stringify(r));
+  await pdf.destroy();
 });

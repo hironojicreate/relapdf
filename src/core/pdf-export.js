@@ -27,7 +27,7 @@ import { annotationItems } from './annotations.js';
 import { cropToPageBox, hasLayout, normalizeLayout, planSheets } from './imposition.js';
 import { normalizeRotation } from './page-list.js';
 import { countLinks, finishLinks, addLink, prepareLinks, readLinks, readOutline, writeOutline } from './pdf-outline.js';
-import { layoutTocPages, mergeOutlineEntries, normalizeToc, outlineTree, pageLabel } from './outline.js';
+import { backLinkLayout, layoutTocPages, mergeOutlineEntries, normalizeToc, outlineTree, pageLabel } from './outline.js';
 
 export const APP_NAME = 'RelaPDF';
 
@@ -107,6 +107,7 @@ export async function inspectPdf(bytes) {
  *   注釈の画像（署名・印鑑）の中身を返す。画像の注釈があるときだけ呼ぶ
  * @param {{ offset: number, total: number }} [options.markNumbering]
  *   書き込みのページ番号の数え方を変える（見本として一部のページだけ書き出すとき。offset は最初のページが元の何ページ目か）
+ * @param {boolean} [options.showBackLinks] 目次ページがなくても「目次に戻る」の文字を書く（1ページだけの見本用。リンクは付けない）
  * @param {boolean} [options.impose] false にすると、用紙・割付の設定があっても並べ直さない（画面の見本用）
  * @param {(info: {pageIndex: number, count: number}) => void} [options.onToc]
  *   目次ページを入れたとき、出来上がったPDFの何ページ目から何ページ入れたかを知らせる（目次の見本に使う）
@@ -242,6 +243,16 @@ export async function exportPdf(doc, options) {
     if (result) ({ entries, info: tocInfo } = result);
   }
 
+  // 「目次に戻る」リンク（目次ページがあるときだけ。見本では、文字だけ書く）
+  const backPages = doc.pages.map((page, i) => ({ page, i })).filter(({ page }) => page.backLink);
+  if (backPages.length && (tocInfo || options.showBackLinks)) {
+    const font = await fontFor(out);
+    for (const { page, i } of backPages) {
+      const index = tocInfo && i >= tocInfo.pageIndex ? i + tocInfo.count : i;
+      drawBackLink(out, out.getPage(index), page.backLink, font, tocInfo ? out.getPage(tocInfo.pageIndex) : null);
+    }
+  }
+
   // 用紙サイズの変換・割付：ページを新しい用紙に並べ直す（リンクとしおりの行き先も、並べ直した用紙に移す）
   let result = out;
   let destOf = (entry) => ({ page: out.getPage(entry.pageIndex), left: entry.left, top: entry.top });
@@ -302,6 +313,30 @@ async function insertTocPages(out, entries, settings, { font, label }) {
   const next = [...moved];
   next.splice(index < 0 ? next.length : index, 0, tocEntry);
   return { entries: next, info: { pageIndex: at, count } };
+}
+
+/**
+ * 「目次に戻る」の文字を書き、押すと目次ページへ移るリンクを付ける（toc がなければ文字だけ）。
+ * 位置は画面で見たときの向きで決め、回転したページでは回転前の座標に戻す。
+ */
+function drawBackLink(out, pdfPage, backLink, font, toc) {
+  const view = viewOf(pdfPage);
+  const layout = backLinkLayout(backLink, { ...view, measure: (text, size) => font.widthOfTextAtSize(text, size) });
+  const color = [0.1, 0.35, 0.8];
+  const { text, underline, rect } = layout;
+  drawItems(
+    pdfPage,
+    [
+      { type: 'text', text: text.text, x: text.x, y: text.y, size: text.size, angle: 0, color, opacity: 1 },
+      { type: 'line', x1: underline.x1, y1: underline.y, x2: underline.x2, y2: underline.y, width: underline.width, color, opacity: 1 },
+    ],
+    { font },
+  );
+  if (!toc) return;
+  const a = toPageSpace(view.rotation, view.box, rect.x, rect.y);
+  const b = toPageSpace(view.rotation, view.box, rect.x + rect.width, rect.y + rect.height);
+  const box = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+  addLink(out, pdfPage, box, { page: toc });
 }
 
 /** 目次ページに、文字・四角形・線・丸を描く（目次ページは回転させないので、そのままの座標で描く） */

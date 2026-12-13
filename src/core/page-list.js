@@ -11,7 +11,7 @@ import { normalizeMarks } from './marks.js';
 import { normalizeFormValues } from './forms.js';
 import { annotationSourceIds, normalizeAnnotations } from './annotations.js';
 import { normalizeCrop, normalizeLayout } from './imposition.js';
-import { isDefaultToc, normalizeHeadings, normalizeToc } from './outline.js';
+import { isDefaultToc, normalizeBackLink, normalizeHeadings, normalizeToc } from './outline.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -186,7 +186,7 @@ export function movePagesBefore(doc, pageIds, insertBefore) {
 }
 
 /**
- * ページを複製して、それぞれのすぐ後ろに入れる。注釈・トリミング・補正なども一緒に写す（見出しは写さない）。
+ * ページを複製して、それぞれのすぐ後ろに入れる。注釈・トリミング・補正なども一緒に写す（見出し・目次に戻るリンクは写さない）。
  * @param {string[]} [ids] 新しいページのID（テスト用）
  * @returns {{doc: object, newIds: string[]}}
  */
@@ -197,7 +197,7 @@ export function duplicatePages(doc, pageIds, ids = []) {
   for (const page of doc.pages) {
     pages.push(page);
     if (!targets.has(page.id)) continue;
-    const { headings, ...rest } = page;
+    const { headings, backLink, ...rest } = page;
     const copy = { ...structuredClone(rest), id: ids[newIds.length] ?? newId('page') };
     pages.push(copy);
     newIds.push(copy.id);
@@ -327,6 +327,20 @@ export function setHeadings(doc, headingsByPage) {
     const list = normalizeHeadings(headingsByPage[page.id]);
     const next = { ...page, headings: list };
     if (list.length === 0) delete next.headings;
+    return next;
+  });
+}
+
+/**
+ * ページに「目次に戻る」リンクを付ける・外す（null）。目次ページがあるときだけ、PDFに書き込む。
+ * @param {{text: string, position: string} | null} backLink
+ */
+export function setBackLink(doc, pageId, backLink) {
+  const page = findPage(doc, pageId);
+  return mapPages(doc, new Set([page.id]), (p) => {
+    const next = { ...p };
+    if (backLink === null) delete next.backLink;
+    else next.backLink = normalizeBackLink(backLink);
     return next;
   });
 }
@@ -482,6 +496,7 @@ export function validateDocument(doc) {
     }
     if (page.crop !== undefined) normalizeCrop(page.crop);
     if (page.headings !== undefined) normalizeHeadings(page.headings);
+    if (page.backLink !== undefined) normalizeBackLink(page.backLink);
     if (page.ocr !== undefined) normalizeOcr(page.ocr);
     if (page.annotations !== undefined) {
       for (const a of normalizeAnnotations(page.annotations)) {

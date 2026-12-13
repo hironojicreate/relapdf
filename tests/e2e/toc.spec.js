@@ -61,7 +61,7 @@ test('見出しを付けて目次ページを作り、元のPDFのしおり・�
   await expect(dialog).toBeHidden();
   await openExportSettings(page);
   await expect(page.locator('#toc-status')).toContainText('見出し1件・目次ページ（モダン（色の帯））');
-  await expect(cards(page).nth(2).locator('.badge')).toContainText('見出し');
+  await expect(cards(page).nth(2).locator('.badge')).toHaveText('第2部 データ');
 
   // ページの一覧に、目次ページのカードが入る（最初のページの前）
   const tocCard = page.locator('.toc-card');
@@ -157,7 +157,7 @@ test('上の「目次ページ」ボタンで作る・編集する・なくす�
   await expect(page.locator('#toast')).toContainText('目次ページをなくしました');
   await expect(page.locator('.toc-card')).toHaveCount(0);
   await expect(page.locator('#toc-status')).toContainText('見出し1件');
-  await expect(cards(page).nth(0).locator('.badge')).toContainText('見出し');
+  await expect(cards(page).nth(0).locator('.badge')).toHaveText('はじめに');
 
   // 見出しを外す
   await cards(page).nth(0).locator('[data-op="more"]').click();
@@ -190,7 +190,7 @@ test('ページの［…］から、複製と、しおり作成（見出し）�
   await expect(tocDialog.locator('#toc-heading')).toHaveText('目次ページを作る');
   await tocDialog.locator('button[type="submit"]').click();
   await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
-  await expect(cards(page).nth(1).locator('.badge')).toContainText('見出し');
+  await expect(cards(page).nth(1).locator('.badge')).toHaveText('Page 2');
 
   // 目次ページがあれば、見出しを付けるとそのまま反映する（作る画面には入らない）
   await cards(page).nth(3).locator('[data-op="more"]').click();
@@ -215,4 +215,42 @@ test('ページの［…］から、複製と、しおり作成（見出し）�
   await tocDialog.locator('button[type="submit"]').click();
   await openExportSettings(page);
   await expect(page.locator('#toc-status')).toContainText('クラシック');
+});
+
+test('しおり作成で「目次に戻る」リンクを付ける（文字と場所を変えられ、次も同じ設定から始まる）。札は見出しの文字', async ({ page }) => {
+  await page.goto('./');
+  await page.click('[data-mode="detail"]');
+  await page.setInputFiles('#input-files', [fixture('outline.pdf')]);
+  await expect(page.locator('.page-card .thumb img[src^="blob:"]')).toHaveCount(4);
+
+  await cards(page).nth(1).locator('[data-op="more"]').click();
+  await page.locator('#card-menu [data-menu="heading"]').click();
+  const headingDialog = page.locator('#heading-dialog');
+  await page.locator('#heading-title').fill('第1章 とても長い見出しの例です');
+  await expect(page.locator('#back-link-enabled')).not.toBeChecked();
+  await expect(page.locator('#back-link-text')).toBeHidden();
+  await page.locator('#back-link-enabled').check();
+  await expect(page.locator('#back-link-text')).toHaveValue('目次に戻る');
+  await page.locator('#back-link-text').fill('もくじへ');
+  await page.locator('#back-link-position').selectOption('bottom-left');
+  await headingDialog.locator('button[type="submit"]').click();
+  await page.locator('#toc-dialog #toc-submit').click();
+  await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
+  // 札は見出しの始めの数文字と、目次に戻るリンクの印
+  await expect(cards(page).nth(1).locator('.badge')).toHaveText('第1章 とても長… ↩');
+
+  // 次のページでは、前に使った文字と場所から始まる
+  await cards(page).nth(2).locator('[data-op="more"]').click();
+  await page.locator('#card-menu [data-menu="heading"]').click();
+  await page.locator('#back-link-enabled').check();
+  await expect(page.locator('#back-link-text')).toHaveValue('もくじへ');
+  await expect(page.locator('#back-link-position')).toHaveValue('bottom-left');
+  await headingDialog.locator('[data-action="heading-cancel"]').click();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="export"]:visible')]);
+  const result = await readPdf(page, await readFile(await download.path()));
+  // 目次ページ（1ページ目）の次から元のページ。2ページ目（元の2ページ目）の「もくじへ」は目次ページへ
+  expect(result.pages[2].text).toContain('もくじへ');
+  expect(result.pages[2].links).toContain(0);
+  expect(result.pages[3].links).not.toContain(0);
 });
