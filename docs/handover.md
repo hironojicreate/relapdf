@@ -4,11 +4,28 @@
 
 ## 現在の状態
 
-- **段階**：M7（第3段階）＋使い勝手の改善＋目次・しおり＋文字・画像の編集＋フォントを選ぶ（v0.12.0 まで main にある）＋目次ページを好きな場所へ動かす（v0.12.1、ブランチ `claude/project-thread-bojfd5`、確認待ち） → 次は M8（公開準備：アイコン・ライセンス表記・免責文・Vercel とアクセス解析・使い方の画面・実機テスト）
+- **段階**：M7（第3段階）＋使い勝手の改善＋目次・しおり＋文字・画像の編集＋フォントを選ぶ＋目次ページを好きな場所へ動かす（v0.12.1 まで main にある）＋文字の形が入っていない文字を書き出しで消さない（v0.13.0、ブランチ `claude/project-thread-wm93cp`、確認待ち） → 次は M8（公開準備：アイコン・ライセンス表記・免責文・Vercel とアクセス解析・使い方の画面・実機テスト）
 - 公開：https://relapdf.vercel.app/ （Vercel と GitHub をつないであり、main に上げると公開される）。アクセス解析（Web Analytics）はまだ
 - **最終更新**：2026-12-13
 
 ## 完了したこと
+
+### 文字の形が入っていない文字を、書き出しで消さない（2026-12-13、v0.13.0）
+
+開発者から「教科書のPDF（縦書き・ルビ付き）を別のアプリで結合して書き出すと、ルビだけ残って本文が消えた」と相談があった。本文の日本語フォントが埋め込まれていない（名前と UniJIS-UCS2-V などの CMap だけ）PDFでは、代わりの日本語フォントを持たないアプリ（poppler など）で本文だけが描かれない。RelaPDF もフォントをそのまま写すので、同じことが起きることを確かめた（poppler の pdftoppm で、ルビだけが出た）。開発者が「両方（選べる）」を選んだ。
+
+- **見つけ方**（`src/core/missing-fonts.js` の `scanMissingFonts`）：ページの中身・フォーム（XObject）・注釈の見た目を読み、Type0 フォントのうち、形（FontFile・FontFile2・FontFile3）がなく、日本語（Adobe-Japan1 か、日本語の決まった CMap）のもので書かれた文字を集める。読み込んだときに `inspectPdf` がそのページを調べ、元データの `missingFontPages` に持つ
+- **書き出し欄**：そういうPDFがあるときだけ「文字の形」（入れる（おすすめ）／ページを絵にする／入れない）と説明（「…（3ページ）。ほかのアプリで本文が消えることがあるので…」）を出す。設定は作業と一緒に覚える（`fontFix`）。かんたんモードは説明だけ（詳細モードで変えられる）。作成したお知らせに「明朝・ゴシックの形を入れました」「3ページを絵にしました」
+- **形を入れる**（`embedMissingFonts`、`exportPdf` の `fixFonts`）：消しゴムで消したあと・割付の前に行う。使われている文字だけを BIZ UD明朝・ゴシックから取り出して CIDFontType2 で埋め込む。フォント名に Goth・Kaku・Maru・Sans・「Go」（KozGoPr6N など）・ゴシック があればゴシック、ほかは明朝。明朝を読み込めなければ（オフラインでまだ使っていない）ゴシック
+  - CID はそのまま使い、CID → 新しい形の表（CIDToGIDMap）を作る。幅（W・W2・DW・DW2）は元のままなので、文字の位置は変わらない
+  - 決まった名前の CMap（UniJIS-UCS2-V・90ms-RKSJ-H など）は、知らないアプリでは読めない（poppler は language pack が要る）ので、使う文字の分だけPDFの中に CMap を書く。Identity-H/V はそのまま
+  - CMap の中身は PDF.js の `vendor/pdfjs/cmaps/*.bcmap` を読む（`src/core/bcmap.js`、PDF.js の BinaryCMapReader と同じ読み方）。CID → 文字は `Adobe-Japan1-UCS2`
+  - 縦書き（-V・WMode 1）は、フォントの vert で「ー」「、」「（」「ぁ」などを縦書き用の形にする。そのため **同梱のフォント（ゴシック・明朝）に GSUB の vert・vrt2 を残すよう作り直した**（`vendor/README.md`）。明朝は端末に古いものが残らないよう、Service Worker のキャッシュを `relapdf-fonts-2` にした
+  - 検索・コピー用の ToUnicode がなければ付ける
+- **ページを絵にする**：そのページだけを、墨消しと同じ仕組み（`rasterizeRedactions`）で PDF.js で描いた画像（200dpi）にする。端末のフォントで描くので、縦書きの「ー」が横になることがある。文字の検索・コピーはできなくなる
+- **今後の課題**：太字（W6 など）は太くならない。中国語・韓国語のフォントは対象外。埋め込まれているが、別のアプリが苦手な形（CFF の縦書きなど）は対象外（実物のPDFで確かめたい）
+- **テスト用のPDF**：`tests/fixtures/missing-font.pdf`（`node tests/fixtures/make-missing-font-pdf.js` で作る。縦書き UniJIS-UCS2-V＋埋め込んだルビ、Shift_JIS をフォームの中に、Identity-V、英語だけ）
+- **テスト**：`npm test` 162件（`tests/core/missing-fonts.test.js`）、`npm run test:e2e` 286件成功（20件は端末の種類で対象外。新しい画面テストは `tests/e2e/missing-fonts.spec.js`）
 
 ### 目次ページを好きな場所へ動かす（2026-12-13、v0.12.1）
 

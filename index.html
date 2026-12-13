@@ -879,6 +879,14 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
         <option value="strong">強め</option>
       </select>
     </label>
+    <label class="field detail-only" id="font-fix-field" hidden title="フォントが埋め込まれていない日本語の文字（教科書のPDFなど）は、ほかのアプリで消えてしまうことがあります">文字の形
+      <select id="font-fix">
+        <option value="embed">入れる（おすすめ）</option>
+        <option value="image">ページを絵にする</option>
+        <option value="none">入れない</option>
+      </select>
+    </label>
+    <p class="hint" id="font-hint" hidden></p>
     <p class="hint detail-only" id="merge-hint" hidden>※ 読み込んだPDFのしおり（目次）やリンクは引き継ぎません（「目次ページ」の画面で変えられます）</p>
     <p class="hint marks-status" id="marks-status" hidden></p>
     <p class="hint marks-status" id="toc-status" hidden></p>

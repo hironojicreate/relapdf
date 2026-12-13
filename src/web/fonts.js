@@ -65,6 +65,17 @@ export async function loadFont(key = 'gothic') {
   return { ...data, fontkit };
 }
 
+/**
+ * PDF.js の CMap（vendor/pdfjs/cmaps/*.bcmap）の中身。文字の形が入っていない日本語の文字に形を入れるときに使う（missing-fonts.js）
+ * @param {string} name 例：'UniJIS-UCS2-V'
+ */
+export async function loadCMapFile(name) {
+  if (!/^[\w-]+$/.test(name)) throw new Error(`CMap の名前が正しくありません: ${name}`);
+  const response = await fetch(new URL(`../../vendor/pdfjs/cmaps/${name}.bcmap`, import.meta.url));
+  if (!response.ok) throw new Error(`CMap を読み込めませんでした: ${name}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 /** 書き込み（ページ番号など）に使うフォント（ゴシック） */
 export const loadMarkFont = () => loadFont('gothic');
 

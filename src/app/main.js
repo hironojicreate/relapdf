@@ -46,7 +46,7 @@ import { PAPER_MODES, QUALITY_PRESETS, displayPageSize } from '../core/layout.js
 import { createSourceStore, isQuotaError } from '../web/source-store.js';
 import { imageThumbnailUrl, loadImageFile, loadPictureFile, prepareImageForExport, recompressJpeg } from '../web/image.js';
 import { closePdf, pdfPageLinks, pdfPageSize, pdfPageTextLines, pdfPageTitleGuess, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
-import { MissingFontError, fontFamily, forgetFont, loadFont } from '../web/fonts.js';
+import { MissingFontError, fontFamily, forgetFont, loadCMapFile, loadFont } from '../web/fonts.js';
 import { listUserFonts } from '../web/user-fonts.js';
 import { createFontDialog } from './font-dialog.js';
 import { downloadBlob } from '../web/save.js';
@@ -109,6 +109,9 @@ const els = {
   paper: $('#paper'),
   quality: $('#quality'),
   compress: $('#compress'),
+  fontFix: $('#font-fix'),
+  fontFixField: $('#font-fix-field'),
+  fontHint: $('#font-hint'),
   inputPhotos: $('#input-photos'),
   inputCamera: $('#input-camera'),
   inputFiles: $('#input-files'),
@@ -275,6 +278,7 @@ function saveStateNow() {
     paper: els.paper.value,
     quality: els.quality.value,
     compress: els.compress.value,
+    fontFix: els.fontFix.value,
     step: easyStep,
     savedAt: Date.now(),
   };
@@ -329,6 +333,7 @@ async function restoreState() {
   if (PAPER_MODES.includes(state.paper)) els.paper.value = state.paper;
   if (QUALITY_PRESETS[state.quality]) els.quality.value = state.quality;
   if (['none', ...Object.keys(COMPRESS_LEVELS)].includes(state.compress)) els.compress.value = state.compress;
+  if (FONT_FIX_MODES.includes(state.fontFix)) els.fontFix.value = state.fontFix;
   easyStep = ['capture', 'confirm', 'save'].includes(state.step) ? state.step : 'confirm';
 }
 
@@ -389,7 +394,7 @@ async function addFile(current, file) {
       unlocked = true;
     }
     const blob = unlocked ? new Blob([bytes], { type: 'application/pdf' }) : file;
-    const { pageCount, formFieldCount, outlineCount, linkCount } = info;
+    const { pageCount, formFieldCount, outlineCount, linkCount, missingFontPages } = info;
     const source = {
       kind: 'pdf',
       name: file.name,
@@ -399,6 +404,7 @@ async function addFile(current, file) {
       formFieldCount,
       outlineCount,
       linkCount,
+      missingFontPages,
     };
     return addSourceWithBlob(current, source, blob);
   }
@@ -555,8 +561,15 @@ function baseFileName() {
  */
 async function buildPdf(original, title, progress = showBusy) {
   progress('PDFを作成中…');
-  // 墨消しのあるページは、画像にしたページに置き換える（黒く塗った下の文字のデータも消すため）
-  const { doc: target, images } = await rasterizeRedactions(original, progress);
+  // 文字の形が入っていない日本語の文字（missing-fonts.js）：形を入れるか、ページを絵にするか
+  const fontFix = els.fontFix.value;
+  const fontPages = fontFix === 'image' ? await missingFontPageKeys(original) : new Set();
+  // 墨消しのあるページ（と、絵にする設定のときの、文字の形が入っていないページ）は、画像にしたページに置き換える
+  // （墨消しは、黒く塗った下の文字のデータも消すため）
+  const { doc: target, images } = await rasterizeRedactions(original, progress, (page) =>
+    page.content.type === 'pdf' && fontPages.has(`${page.content.sourceId}:${page.content.pageIndex}`),
+  );
+  lastFontFix = { mode: fontFix, imagePages: images.size - original.pages.filter(hasRedactions).length, fonts: [] };
   const imageTotal = target.pages.filter((p) => p.content.type === 'image').length;
   let imageDone = 0;
   // PDFの圧縮。読み込んだPDFの中の大きな画像を縮小し直す（設定は詳細モードで変える。かんたんモードでも同じ設定を使う）
@@ -581,6 +594,7 @@ async function buildPdf(original, title, progress = showBusy) {
     }, images),
     title,
     compress,
+    fixFonts: fontFix === 'embed' ? { getCMap: loadCMapFile, onResult: (result) => (lastFontFix.fonts = result.fonts) } : undefined,
   });
   if (!exportPassword) return bytes;
   progress('パスワードをかけています…');
@@ -595,12 +609,12 @@ const REDACT_DPI = 200; // 墨消ししたページを画像にするときの�
  * 画像にしたページは、元のページと同じ大きさ・回転・トリミングで書き出す。
  * @returns {Promise<{doc: object, images: Map<string, object>}>} images は、置き換えたページの画像（仮の sourceId → 画像）
  */
-async function rasterizeRedactions(target, progress) {
-  const pages = target.pages.filter(hasRedactions);
+async function rasterizeRedactions(target, progress, alsoImage = () => false) {
+  const pages = target.pages.filter((page) => hasRedactions(page) || alsoImage(page));
   const images = new Map();
   let next = target;
   for (const [i, page] of pages.entries()) {
-    progress(`墨消ししたページを画像にしています… ${i + 1} / ${pages.length}`);
+    progress(`${hasRedactions(page) ? '墨消ししたページ' : 'ページ'}を画像にしています… ${i + 1} / ${pages.length}`);
     const one = { ...extractPages(target, [page.id]), marks: null, layout: null };
     one.pages = one.pages.map(({ crop, ...p }) => ({ ...p, rotation: 0 }));
     const bytes = await exportPdf(one, exportOptions());
@@ -621,7 +635,7 @@ async function rasterizeRedactions(target, progress) {
       ...size,
       pageSize: { width: (size.width * 72) / REDACT_DPI, height: (size.height * 72) / REDACT_DPI },
     });
-    next = addSource(next, { id: sourceId, kind: 'image', name: '墨消し', ...size });
+    next = addSource(next, { id: sourceId, kind: 'image', name: hasRedactions(page) ? '墨消し' : '絵にしたページ', ...size });
     // outlineOrigin：元のPDFのしおりの行き先を、画像にしたこのページに付け直すため
     const replaced = { ...page, content: { type: 'image', sourceId, pageIndex: 0 }, outlineOrigin: page.content, perspective: null, filter: 'none' };
     delete replaced.annotations;
@@ -644,6 +658,41 @@ async function loadFontOrGothic(key = 'gothic') {
 }
 
 const fontDialog = createFontDialog({ onRemoved: (key) => forgetFont(key) });
+
+const FONT_FIX_MODES = ['embed', 'image', 'none'];
+
+/** 最後に作ったPDFで、文字の形を入れたフォント・絵にしたページの数（お知らせに使う） */
+let lastFontFix = null;
+
+/** 文字の形が入っていない日本語の文字があるページ（「元データID:何ページ目か」）。前の版で読み込んだPDFは、ここで調べる */
+async function missingFontPageKeys(target) {
+  const keys = new Set();
+  const used = new Set(target.pages.filter((p) => p.content.type === 'pdf').map((p) => p.content.sourceId));
+  for (const sourceId of used) {
+    let pages = doc.sources[sourceId]?.missingFontPages;
+    if (!pages) {
+      try {
+        pages = (await inspectPdf(await store.bytes(sourceId))).missingFontPages;
+      } catch (error) {
+        console.warn('PDFのフォントを調べられませんでした', error);
+        pages = [];
+      }
+    }
+    for (const index of pages) keys.add(`${sourceId}:${index}`);
+  }
+  return keys;
+}
+
+/** 文字の形について、作ったPDFのお知らせ（何もしなかったときは空） */
+function fontFixSummary() {
+  if (!lastFontFix) return '';
+  if (lastFontFix.mode === 'embed' && lastFontFix.fonts.length > 0) {
+    const kinds = [...new Set(lastFontFix.fonts.map((f) => (f.key === 'gothic' ? 'ゴシック' : '明朝')))];
+    return `・文字の形が入っていない文字に、${kinds.join('・')}の形を入れました`;
+  }
+  if (lastFontFix.mode === 'image' && lastFontFix.imagePages > 0) return `・${lastFontFix.imagePages}ページを絵にしました`;
+  return '';
+}
 
 /** 最後に作ったPDFで、圧縮した画像の数と大きさ（お知らせに使う） */
 let lastCompression = null;
@@ -1109,7 +1158,7 @@ async function createPdf() {
     const bytes = await buildPdf(doc, stripExtension(fileName));
     deliver(new Blob([bytes], { type: 'application/pdf' }), fileName, {
       title: 'PDFができました',
-      summary: `${doc.pages.length}ページ${compressionSummary()}`,
+      summary: `${doc.pages.length}ページ${compressionSummary()}${fontFixSummary()}`,
     });
   } catch (error) {
     console.error(error);
@@ -1241,6 +1290,18 @@ function render() {
   const compressing = els.compress.value !== 'none' && Object.values(doc.sources).some((source) => source.kind === 'pdf');
   els.compressStatus.hidden = !(mode === 'easy' && compressing);
   els.compressStatus.textContent = `PDFの圧縮：${els.compress.selectedOptions[0]?.textContent ?? ''}（詳細モードで変えられます）`;
+  // 文字の形が入っていない日本語の文字があるPDFを読み込んでいるときだけ、設定と説明を出す
+  const fontPageCount = Object.values(doc.sources)
+    .filter((source) => source.kind === 'pdf' && doc.pages.some((p) => p.content.type === 'pdf' && p.content.sourceId === source.id))
+    .reduce((n, source) => n + (source.missingFontPages?.length ?? 0), 0);
+  els.fontFixField.hidden = fontPageCount === 0;
+  els.fontHint.hidden = fontPageCount === 0;
+  els.fontHint.textContent =
+    `※ 読み込んだPDFに、文字の形が入っていない文字があります（${fontPageCount}ページ）。ほかのアプリで本文が消えることがあるので、` +
+    { embed: '作成するときに、明朝・ゴシックの形を入れます', image: '作成するときに、そのページを絵にします（文字の検索・コピーはできなくなります）', none: '形を入れない設定です' }[
+      els.fontFix.value
+    ] +
+    (mode === 'easy' ? '（詳細モードで変えられます）' : '');
   els.updateBannerText.textContent = exportPassword
     ? '新しいバージョンがあります（更新すると、設定したパスワードは外れます）'
     : '新しいバージョンがあります';
@@ -1255,7 +1316,7 @@ function render() {
   els.openForms.title = els.openForms.disabled ? '入力欄（フォーム）のあるPDFを読み込むと使えます' : 'PDFの入力欄に文字を入れる';
 
   // たたんだ書き出し欄の「設定」に、お知らせ（書き込み・パスワードなど）があることを点で示す
-  els.exportDot.hidden = ![els.marksStatus, els.tocStatus, els.formsStatus, els.layoutStatus, els.protectStatus].some((el) => !el.hidden);
+  els.exportDot.hidden = ![els.marksStatus, els.tocStatus, els.formsStatus, els.layoutStatus, els.protectStatus, els.fontHint].some((el) => !el.hidden);
 
   const cards = doc.pages.map((page, index) => renderCard(page, index, count));
   els.grid.replaceChildren(...cards);
@@ -2218,10 +2279,11 @@ for (const input of [els.inputPhotos, els.inputCamera, els.inputFiles]) {
   });
 }
 
-for (const input of [els.fileName, els.paper, els.quality, els.compress]) {
+for (const input of [els.fileName, els.paper, els.quality, els.compress, els.fontFix]) {
   input.addEventListener('change', saveStateSoon);
 }
 els.compress.addEventListener('change', render);
+els.fontFix.addEventListener('change', render);
 
 // ドラッグ＆ドロップでの追加
 let dragDepth = 0;

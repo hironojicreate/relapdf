@@ -15,7 +15,8 @@ const SCOPE = new URL('./', self.location).href;
 const OCR_CACHE = `${CACHE_PREFIX}ocr-1`;
 const OCR_PATH = new URL('./vendor/tesseract/', self.location).href;
 // 明朝などの追加のフォントも同じく、初めて使ったときに入れる
-const FONT_CACHE = `${CACHE_PREFIX}fonts-1`;
+// 中のフォントを作り直したら番号を上げる（v0.13.0：縦書き用の形を足したので 2 に）
+const FONT_CACHE = `${CACHE_PREFIX}fonts-2`;
 const FONT_PATH = new URL('./vendor/fonts-extra/', self.location).href;
 const LAZY = [
   { path: OCR_PATH, cache: OCR_CACHE },

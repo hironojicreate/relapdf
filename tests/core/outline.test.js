@@ -189,7 +189,7 @@ test('目次ページの配置：多いときは2列、さらに多いときは�
 
 test('書き出し：元のPDFのしおり・リンクを残す（ページを入れ替え・削除しても行き先が合う）', async () => {
   const { doc, options } = await setup();
-  assert.deepEqual(await inspectPdf(await fixture('outline.pdf')), { pageCount: 4, formFieldCount: 0, outlineCount: 5, linkCount: 3 });
+  assert.deepEqual(await inspectPdf(await fixture('outline.pdf')), { pageCount: 4, formFieldCount: 0, outlineCount: 5, linkCount: 3, missingFontPages: [] });
 
   // そのまま
   let result = await inspect(await exportPdf(doc, options));

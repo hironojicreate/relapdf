@@ -79,6 +79,10 @@ export function addSource(doc, source) {
   // PDFにもともと付いているしおり・リンクの数（目次・しおりの画面で見せる）
   if (source.kind === 'pdf' && source.outlineCount > 0) normalized.outlineCount = source.outlineCount;
   if (source.kind === 'pdf' && source.linkCount > 0) normalized.linkCount = source.linkCount;
+  // 文字の形が入っていない日本語の文字があるページ（0から。missing-fonts.js）。調べてあれば、なくても空の配列で持つ
+  if (source.kind === 'pdf' && Array.isArray(source.missingFontPages)) {
+    normalized.missingFontPages = source.missingFontPages.filter((i) => Number.isInteger(i) && i >= 0 && i < source.pageCount);
+  }
   if (source.kind === 'image') {
     // 画像の幅・高さは、写真の回転情報（EXIF）を反映したあとの値
     normalized.width = source.width;

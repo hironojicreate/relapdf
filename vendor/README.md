@@ -33,10 +33,11 @@ CDNは使わず、ここに置いたファイルだけを読み込みます（�
 - ファイルを小さくするため、fontTools で次のように加工しています（4.6MB → 3.4MB）。文字の種類は減らしていません。
   ```sh
   pyftsubset BIZUDGothic-Regular.ttf --unicodes='*' --no-hinting \
-    --drop-tables+=GSUB,GPOS,vhea,vmtx,DSIG,meta,gasp --layout-features='' \
+    --drop-tables+=GPOS,vhea,vmtx,DSIG,meta,gasp --layout-features='vert,vrt2' \
     --output-file=BIZUDGothic-Regular.ttf
   ```
-  - ヒンティング（画面の小さな文字をくっきり見せるための情報）、縦書き・文字の置き換えの情報を除いています。PDFに書き込む横書きの文字には使わないためです。
+  - ヒンティング（画面の小さな文字をくっきり見せるための情報）や、文字の置き換えの情報の多くを除いています。
+  - 縦書き用の形への置き換え（GSUB の vert・vrt2）だけは残しています（v0.13.0。約30〜60KB増えた）。文字の形が入っていない縦書きのPDFに形を入れるとき、「ー」「、」「（」などを縦書き用の形にするためです（`src/core/missing-fonts.js`）。
 - **BIZ UD明朝**（モリサワ、SIL Open Font License 1.1。予約フォント名の指定なし）も、同じ方法で加工しています（6.2MB → 4.7MB）。文字・画像の編集で「明朝」を選んだときだけ使うので、最初のキャッシュには入れず、初めて使ったときに Service Worker が別のキャッシュ（`relapdf-fonts-1`）に入れます。
 - WOFF2 にするともっと小さくなりますが、fontkit で使う文字だけを取り出せなかったため、TTF のままにしています。
 

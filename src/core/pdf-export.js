@@ -25,6 +25,7 @@ import { compressImages } from './compress.js';
 import { fillAndFlatten, readFormFields } from './forms.js';
 import { annotationItems, eraseRegions, fontKeyOf, inEraseRegion } from './annotations.js';
 import { eraseOnPage, viewRectToPageRect } from './content-erase.js';
+import { embedMissingFonts, pagesWithMissingFonts } from './missing-fonts.js';
 import { cropToPageBox, hasLayout, normalizeLayout, planSheets } from './imposition.js';
 import { normalizeRotation } from './page-list.js';
 import { countLinks, finishLinks, addLink, prepareLinks, readLinks, readOutline, writeOutline } from './pdf-outline.js';
@@ -86,7 +87,14 @@ export async function inspectPdf(bytes) {
   } catch (error) {
     console.warn('PDFのしおり・リンクを読み取れませんでした', error);
   }
-  return { pageCount: pdf.getPageCount(), formFieldCount, outlineCount, linkCount };
+  // 文字の形が入っていない日本語の文字があるページ（書き出すときに形を入れる・絵にする）
+  let missingFontPages = [];
+  try {
+    missingFontPages = pagesWithMissingFonts(pdf);
+  } catch (error) {
+    console.warn('PDFのフォントを調べられませんでした', error);
+  }
+  return { pageCount: pdf.getPageCount(), formFieldCount, outlineCount, linkCount, missingFontPages };
 }
 
 /**
@@ -105,6 +113,8 @@ export async function inspectPdf(bytes) {
  *   書き込み（doc.marks）に使う日本語フォントと fontkit を返す。書き込みがあるときだけ呼ぶ
  * @param {{ level: 'standard'|'strong', recompressJpeg: Function, onResult?: (result: object) => void }} [options.compress]
  *   読み込んだPDFの中の画像を縮小し直す（compress.js）。写真のページは画質の設定で縮小済みなので対象外
+ * @param {{ getCMap: (name: string) => Promise<Uint8Array>, onResult?: (result: object) => void }} [options.fixFonts]
+ *   文字の形が入っていない日本語の文字に、明朝・ゴシックの形を入れる（getFont('mincho'|'gothic') を使う）
  * @param {(sourceId: string) => Promise<{bytes: Uint8Array, format: 'png'|'jpeg'}>} [options.getAnnotationImage]
  *   注釈の画像（署名・印鑑）の中身を返す。画像の注釈があるときだけ呼ぶ
  * @param {{ offset: number, total: number }} [options.markNumbering]
@@ -208,6 +218,14 @@ export async function exportPdf(doc, options) {
       options.onErase?.({ pageId: page.id, id: r.id, removed });
     }
     covers.set(page.id, list);
+  }
+
+  // 文字の形が入っていない日本語の文字に、同梱のフォント（明朝・ゴシック）の形を入れる（missing-fonts.js）。
+  // 代わりのフォントを持たないアプリで、本文だけが消えてしまうのを防ぐ。
+  // 割付（impose）の前に行う（割付のあとは、ページの中身がフォームの中に入り、まだ書き出されていないため）
+  if (options.fixFonts && built.some(({ page }) => page.content.type === 'pdf')) {
+    const result = await embedMissingFonts(out, { getCMap: options.fixFonts.getCMap, getFont: (key) => getFont(key) });
+    options.fixFonts.onResult?.(result);
   }
 
   const annotated = built.filter(({ page }) => page.annotations?.length);

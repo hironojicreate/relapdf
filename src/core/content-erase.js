@@ -729,7 +729,7 @@ export function eraseInContent(bytes, options) {
 // ---------------------------------------------------------------- pdf-lib のページで消す
 
 /** ページの中身（複数に分かれていれば、つなげたもの）を展開して返す */
-function pageContentBytes(page) {
+export function pageContentBytes(page) {
   const { context } = page.doc;
   const contents = page.node.get(PDFName.of('Contents'));
   const resolved = contents instanceof PDFRef ? context.lookup(contents) : contents;
@@ -746,7 +746,7 @@ function pageContentBytes(page) {
   return out;
 }
 
-function streamBytes(stream) {
+export function streamBytes(stream) {
   if (stream instanceof PDFRawStream) return decodePDFRawStream(stream).decode();
   // pdf-lib がこのPDFの中で作った中身（まだ圧縮前のものを取り出す）
   if (typeof stream.getUnencodedContents === 'function') return stream.getUnencodedContents();
