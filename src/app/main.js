@@ -930,28 +930,27 @@ const marksDialog = createMarksDialog({
 
 const tocDialog = createTocDialog({
   getDoc: () => doc,
-  getSelectedIds: () => selectedIds(),
-  onApply: (headings, toc) => {
-    // 画面を開いている間に消えたページは除く
-    const known = Object.fromEntries(Object.entries(headings).filter(([id]) => doc.pages.some((p) => p.id === id)));
-    update(setToc(setHeadings(doc, known), toc), '目次・しおり');
-    const list = describeToc(doc);
-    toast(list.length ? `目次・しおりを設定しました（${list.join('・')}）` : '目次・しおりを外しました');
+  onApply: (toc) => {
+    const existed = normalizeToc(doc.toc).page.enabled;
+    update(setToc(doc, toc), '目次ページ');
+    if (!toc.page.enabled) toast('目次ページをなくしました（見出しとしおりは残っています）');
+    else toast(existed ? '目次ページを変えました' : '目次ページを作りました（PDFを作成するときに入ります）');
   },
   // 見本：目次ページだけを画像にする。写真のページは同じ大きさの白紙に置き換えて、早く作る（目次の中身は変わらない）
-  renderPreview: async (headings, toc) => {
-    let draft = setToc(setHeadings(doc, headings), toc);
-    draft = {
-      ...draft,
-      pages: draft.pages.map((page) => {
+  renderPreview: async (toc) => {
+    const draft = {
+      ...setToc(doc, toc),
+      pages: doc.pages.map((page) => {
         const { annotations, ocr, ...rest } = page;
         if (page.content.type !== 'image') return rest;
         return { ...rest, content: { type: 'blank', ...PAPER_SIZES.A4 }, perspective: null, filter: 'none' };
       }),
     };
     let info = null;
-    const bytes = await exportPdf(draft, { ...exportOptions(), onToc: (i) => (info = i) });
-    if (!info) return { url: null, caption: '目次に入れる見出しがありません。見出しを追加してください' };
+    const bytes = await exportPdf(draft, { ...exportOptions(), onToc: (i) => (info = i), impose: false });
+    if (!info) {
+      return { url: null, caption: '目次に入れる見出しがありません。各ページの［…］の「しおり作成」で見出しを付けてください' };
+    }
     const id = `toc-preview-${++markPreviewCount}`;
     try {
       const blob = await renderPdfPage(id, async () => bytes, info.pageIndex, { maxSide: 900 });
@@ -1822,7 +1821,7 @@ function onAction(action) {
       tocDialog.open();
       break;
     case 'edit-toc-layout':
-      tocDialog.open({ focusLayout: true });
+      tocDialog.open();
       break;
     case 'document-selected':
       toggleDocumentMode(selectedIds());
@@ -1921,8 +1920,8 @@ const headingDialog = createHeadingDialog({
     if (normalizeToc(doc.toc).page.enabled) toast(`見出し「${heading.title}」を付けました（目次ページに入ります）`);
     else {
       // 目次ページがまだなければ、作る画面に入る（目次ページを作る、にチェックを入れて開く）
-      toast(`見出し「${heading.title}」を付けました。目次ページの作り方を決めてください`);
-      tocDialog.open({ createPage: true });
+      toast(`見出し「${heading.title}」を付けました。目次ページも作るときは、レイアウトを決めて「作成」を押してください`);
+      tocDialog.open();
     }
   },
 });
@@ -2010,9 +2009,10 @@ enableDragReorder(els.grid, (pageId, insertBefore) => {
 
 // 詳細モード：ページのクリックで選ぶ、ダブルクリックで大きく見る
 els.grid.addEventListener('click', (event) => {
-  // 目次ページのカードを押すと、目次のレイアウトを編集する画面を開く
-  if (event.target.closest('.toc-card') && !event.target.closest('button')) {
-    tocDialog.open({ focusLayout: true });
+  // 目次ページのカードの画像を押すと、プレビューを開く（リンクも試せる）。下のボタンでレイアウトを編集
+  const tocCardEl = event.target.closest('.toc-card');
+  if (tocCardEl) {
+    if (event.target.closest('.thumb')) preview.open(`toc:${tocCardEl.dataset.toc}`);
     return;
   }
   if (mode !== 'detail' || event.target.closest('button')) return;

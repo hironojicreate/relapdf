@@ -41,20 +41,18 @@ test('見出しを付けて目次ページを作り、元のPDFのしおり・�
   await page.setInputFiles('#input-files', [fixture('outline.pdf')]);
   await expect(page.locator('.page-card .thumb img[src^="blob:"]')).toHaveCount(4);
 
-  // 3ページ目を選んでから開くと、そのページに見出しを足せる
-  await cards(page).nth(2).click();
-  await page.click('[data-action="open-toc"]');
+  // 3ページ目の［…］→ しおり作成で見出しを付けると、目次ページを作る画面に進む
+  await cards(page).nth(2).locator('[data-op="more"]').click();
+  await page.locator('#card-menu [data-menu="heading"]').click();
+  await page.locator('#heading-title').fill('第2部 データ');
+  await page.locator('#heading-dialog button[type="submit"]').click();
   const dialog = page.locator('#toc-dialog');
   await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#toc-heading')).toHaveText('目次ページを作る');
+  await expect(dialog.locator('#toc-submit')).toHaveText('作成');
+  await expect(dialog.locator('[data-action="toc-remove-page"]')).toBeHidden();
   await expect(dialog.locator('#toc-original-count')).toHaveText('（しおり5件・リンク3件）');
   await expect(dialog.locator('#toc-keep')).toBeChecked();
-  await expect(dialog.locator('#toc-preview-caption')).toHaveText('目次ページを作ると、ここに見本が出ます');
-  await dialog.locator('[data-action="toc-add"]').click();
-  const row = dialog.locator('.toc-row').first();
-  await expect(row.locator('.toc-page')).toHaveValue(await cards(page).nth(2).getAttribute('data-id'));
-  await row.locator('.toc-title').fill('第2部 データ');
-
-  await dialog.locator('[data-toc="enabled"]').check();
   await dialog.locator('[data-toc="style"]').selectOption('band');
   await dialog.locator('[data-toc="color"]').selectOption('green');
   await expect(page.locator('#toc-preview-img')).toHaveAttribute('src', /^blob:/, { timeout: 20_000 });
@@ -72,11 +70,9 @@ test('見出しを付けて目次ページを作り、元のPDFのしおり・�
   await expect(page.locator('#page-grid > li').first()).toHaveClass(/toc-card/);
   await expect(cards(page)).toHaveCount(4);
 
-  // プレビューにも目次ページが入り、リンクを押すとそのページへ移る
-  await cards(page).nth(0).locator('.thumb').dblclick();
+  // 目次ページのカードの画像を押すとプレビューが開き、リンクを押すとそのページへ移る
+  await tocCard.locator('.thumb').click();
   const preview = page.locator('#preview-dialog');
-  await expect(page.locator('#preview-label')).toHaveText('2 / 5');
-  await page.click('#preview-prev');
   await expect(page.locator('#preview-label')).toHaveText('1 / 5（目次）');
   const links = preview.locator('.preview-link');
   await expect(links).toHaveCount(5);
@@ -123,34 +119,55 @@ test('見出しを付けて目次ページを作り、元のPDFのしおり・�
   expect(result.pages[0].links).toEqual([1, 2, 3, 3, 4]);
 });
 
-test('すべて外すと、見出しと目次ページがなくなる', async ({ page }) => {
+test('上の「目次ページ」ボタンで作る・編集する・なくす。なくしても見出しは残る', async ({ page }) => {
   await page.goto('./');
   await page.click('[data-mode="detail"]');
   await page.setInputFiles('#input-files', [fixture('sample-3pages.pdf')]);
   await expect(cards(page)).toHaveCount(3);
-  await page.click('[data-action="open-toc"]');
   const dialog = page.locator('#toc-dialog');
-  await dialog.locator('[data-action="toc-add"]').click();
-  await dialog.locator('.toc-title').fill('はじめに');
-  await dialog.locator('[data-action="toc-add"]').click();
-  await expect(dialog.locator('.toc-row')).toHaveCount(2);
-  await expect(dialog.locator('.toc-row').nth(1).locator('.toc-page')).toHaveValue(await cards(page).nth(1).getAttribute('data-id'));
-  await dialog.locator('.toc-row').nth(1).locator('[data-action="toc-remove"]').click();
-  await dialog.locator('[data-toc="enabled"]').check();
-  await dialog.locator('button[type="submit"]').click();
+
+  // 見出しがまだないときは、見本の代わりに付け方を知らせる
+  await page.click('[data-action="open-toc"]');
+  await expect(dialog.locator('#toc-heading')).toHaveText('目次ページを作る');
+  await expect(dialog.locator('#toc-preview-caption')).toContainText('しおり作成', { timeout: 20_000 });
+  await expect(dialog.locator('#toc-keep-field')).toBeVisible();
+  await dialog.locator('[data-action="toc-cancel"]').click();
+
+  await cards(page).nth(0).locator('[data-op="more"]').click();
+  await page.locator('#card-menu [data-menu="heading"]').click();
+  await page.locator('#heading-title').fill('はじめに');
+  await page.locator('#heading-dialog button[type="submit"]').click();
+  await expect(dialog).toBeVisible();
+  await dialog.locator('#toc-submit').click();
   await openExportSettings(page);
   await expect(page.locator('#toc-status')).toContainText('見出し1件・目次ページ（シンプル）');
   await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
 
+  // 編集：カードの「レイアウトを編集」から。名前を変えて決定
+  await page.locator('.toc-card [data-action="edit-toc-layout"]').click();
+  await expect(dialog.locator('#toc-heading')).toHaveText('目次ページの編集');
+  await dialog.locator('[data-toc="title"]').fill('もくじ');
+  await dialog.locator('#toc-submit').click();
+  await expect(page.locator('#toast')).toContainText('目次ページを変えました');
+  expect(await page.evaluate(() => window.__relapdf.getDoc().toc.page.title)).toBe('もくじ');
+
+  // なくす：見出しは残る
   await page.click('[data-action="open-toc"]');
-  await expect(dialog.locator('.toc-title')).toHaveValue('はじめに');
-  await dialog.locator('[data-action="toc-clear"]').click();
-  await expect(page.locator('#toast')).toContainText('目次・しおりを外しました');
-  await expect(page.locator('#toc-status')).toBeHidden();
+  await dialog.locator('[data-action="toc-remove-page"]').click();
+  await expect(page.locator('#toast')).toContainText('目次ページをなくしました');
   await expect(page.locator('.toc-card')).toHaveCount(0);
+  await expect(page.locator('#toc-status')).toContainText('見出し1件');
+  await expect(cards(page).nth(0).locator('.badge')).toContainText('見出し');
+
+  // 見出しを外す
+  await cards(page).nth(0).locator('[data-op="more"]').click();
+  await page.locator('#card-menu [data-menu="heading"]').click();
+  await expect(page.locator('#heading-title')).toHaveValue('はじめに');
+  await page.locator('#heading-dialog [data-action="heading-clear"]').click();
+  await expect(page.locator('#toc-status')).toBeHidden();
 });
 
-test('ページの［…］から、複製と、しおり作成（見出し）ができる。目次ページのカードでレイアウトを編集する', async ({ page }) => {
+test('ページの［…］から、複製と、しおり作成（見出し）ができる。目次ページのカードのボタンでレイアウトを編集する', async ({ page }) => {
   await page.goto('./');
   await page.click('[data-mode="detail"]');
   await page.setInputFiles('#input-files', [fixture('outline.pdf')]);
@@ -170,8 +187,7 @@ test('ページの［…］から、複製と、しおり作成（見出し）�
   await headingDialog.locator('button[type="submit"]').click();
   const tocDialog = page.locator('#toc-dialog');
   await expect(tocDialog).toBeVisible();
-  await expect(tocDialog.locator('[data-toc="enabled"]')).toBeChecked();
-  await expect(tocDialog.locator('.toc-title')).toHaveValue('Page 2');
+  await expect(tocDialog.locator('#toc-heading')).toHaveText('目次ページを作る');
   await tocDialog.locator('button[type="submit"]').click();
   await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
   await expect(cards(page).nth(1).locator('.badge')).toContainText('見出し');
@@ -192,8 +208,8 @@ test('ページの［…］から、複製と、しおり作成（見出し）�
   const pages = await page.evaluate(() => window.__relapdf.getDoc().pages.map((p) => [p.content.pageIndex, p.headings?.length ?? 0]));
   expect(pages).toEqual([[0, 0], [1, 1], [1, 0], [2, 0], [3, 1]]);
 
-  // 目次ページのカードを押すと、レイアウトを編集する画面
-  await page.locator('.toc-card .thumb').click();
+  // 目次ページのカードの「レイアウトを編集」で、レイアウトを編集する画面
+  await page.locator('.toc-card [data-action="edit-toc-layout"]').click();
   await expect(tocDialog).toBeVisible();
   await tocDialog.locator('[data-toc="style"]').selectOption('classic');
   await tocDialog.locator('button[type="submit"]').click();

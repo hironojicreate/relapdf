@@ -418,7 +418,8 @@ dialog .note { margin: 0 0 16px; font-size: 13px; color: var(--text-muted); }
   content: attr(data-drag-count) "ページ"; position: absolute; top: -10px; right: -10px; z-index: 3;
   padding: 2px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 700;
 }
-.toc-card { position: relative; border-style: dashed; cursor: pointer; }
+.toc-card { position: relative; border-style: dashed; }
+body .toc-card .thumb { cursor: zoom-in; }
 .card-menu {
   position: absolute; z-index: 40; min-width: 160px; padding: 6px; display: grid; gap: 2px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(20, 30, 50, .22);
@@ -534,14 +535,8 @@ dialog .actions.row { flex-direction: row; justify-content: flex-end; }
 .marks-preview-frame .spinner { position: absolute; }
 .marks-preview figcaption { font-size: 12px; color: var(--text-muted); }
 .marks-clear { margin-right: auto; }
-.toc-rows { display: grid; gap: 6px; max-height: 34vh; overflow: auto; }
-.toc-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 104px auto; gap: 6px; align-items: center; }
-.toc-row select, .toc-row input { width: 100%; min-width: 0; font: inherit; font-size: 16px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); }
-.toc-empty { margin: 0; }
-@media (max-width: 520px) {
-  .toc-row { grid-template-columns: 1fr 1fr auto; }
-  .toc-row .toc-title { grid-column: 1 / -1; grid-row: 1; }
-}
+.toc-dialog .field input, .toc-dialog .field select { width: 100%; }
+.toc-dialog .marks-hint { margin: 0; }
 .marks-status { font-size: 13px; color: var(--accent); font-weight: 700; }
 @media (max-width: 720px) {
   .marks-layout { grid-template-columns: 1fr; }
@@ -805,7 +800,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
           <span class="tool-label" id="tools-all">PDF全体の設定</span>
           <span class="tool-buttons">
             <button type="button" class="btn" data-action="open-marks" title="ページ番号・ヘッダー/フッター・透かし・スタンプを書き込む"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>書き込み</button>
-            <button type="button" class="btn" data-action="open-toc" title="見出しを付けて、PDFのしおり（目次）と目次ページを作る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg>目次・しおり</button>
+            <button type="button" class="btn" data-action="open-toc" title="見出しから目次ページを作る・編集する（見出しは各ページの［…］の「しおり作成」で付けます）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg>目次ページ</button>
             <button type="button" class="btn" data-action="open-layout" title="用紙サイズを変える・2in1や4in1にまとめる"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M12 5v14"/></svg>用紙・割付</button>
             <button type="button" class="btn" data-action="open-forms" id="open-forms" disabled title="入力欄（フォーム）のあるPDFを読み込むと使えます"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h6M7 14h10"/></svg>フォーム入力</button>
             <button type="button" class="btn" data-action="open-ocr" title="スキャンした書類や写真の文字を読み取り、検索・コピーできるPDFにする"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>文字認識</button>
@@ -867,7 +862,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
         <option value="strong">強め</option>
       </select>
     </label>
-    <p class="hint detail-only" id="merge-hint" hidden>※ 読み込んだPDFのしおり（目次）やリンクは引き継ぎません（「目次・しおり」で変えられます）</p>
+    <p class="hint detail-only" id="merge-hint" hidden>※ 読み込んだPDFのしおり（目次）やリンクは引き継ぎません（「目次ページ」の画面で変えられます）</p>
     <p class="hint marks-status" id="marks-status" hidden></p>
     <p class="hint marks-status" id="toc-status" hidden></p>
     <p class="hint marks-status" id="forms-status" hidden></p>
@@ -1390,52 +1385,41 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
 
 <dialog id="toc-dialog" class="marks-dialog toc-dialog" aria-labelledby="toc-heading">
   <form id="toc-form" novalidate>
-    <h2 id="toc-heading">目次・しおり</h2>
-    <p class="meta">ページに見出しを付けると、PDFのしおり（ビューアーの横に出る目次）になります。見出しから目次ページも作れます。元のファイルは変わりません。</p>
+    <h2 id="toc-heading">目次ページの編集</h2>
+    <p class="meta" id="toc-meta">各ページの［…］の「しおり作成」で付けた見出しから、目次ページを作ります。PDFを作成するときに入ります。</p>
     <div class="marks-layout">
       <div class="marks-fields">
-        <fieldset class="mark-section on">
-          <legend><span class="mark-toggle">見出し（しおり）</span></legend>
-          <div class="toc-rows" id="toc-rows"></div>
-          <p class="note toc-empty" id="toc-empty">まだ見出しはありません。「見出しを追加」で、選んでいるページ（なければ次のページ）に付けます。</p>
-          <div><button type="button" class="btn" data-action="toc-add">＋ 見出しを追加</button></div>
-          <label class="choice"><input type="checkbox" id="toc-keep"><span>読み込んだPDFのしおり・リンクを残す<span id="toc-original-count"></span></span></label>
-        </fieldset>
-        <fieldset class="mark-section" id="toc-page-section">
-          <legend><label class="mark-toggle"><input type="checkbox" data-toc="enabled">目次ページを作る</label></legend>
-          <div class="mark-body">
-            <div class="field-row">
-              <label class="field grow">タイトル<input type="text" data-toc="title" maxlength="200" autocomplete="off"></label>
-            </div>
-            <div class="field-row">
-              <label class="field grow">デザイン<select data-toc="style" id="toc-style"></select></label>
-              <label class="field" id="toc-color-field">色<select data-toc="color" id="toc-color"></select></label>
-            </div>
-            <div class="field-row">
-              <label class="field">並べ方
-                <select data-toc="columns">
-                  <option value="auto">自動</option>
-                  <option value="1">1列</option>
-                  <option value="2">2列</option>
-                </select>
-              </label>
-              <label class="field">入れる見出し
-                <select data-toc="depth">
-                  <option value="1">大見出しだけ</option>
-                  <option value="2">中見出しまで</option>
-                  <option value="3">小見出しまで</option>
-                </select>
-              </label>
-              <label class="field">場所
-                <select data-toc="position">
-                  <option value="start">最初のページ</option>
-                  <option value="after-first">表紙（1ページ目）の次</option>
-                </select>
-              </label>
-            </div>
-            <p class="note marks-hint">並べ方の「自動」は、1列で1ページに入りきらないときに2列にします。目次の行を押すと、そのページへ移ります。読み込んだPDFのしおりも、目次に入ります。</p>
-          </div>
-        </fieldset>
+        <div class="field-row">
+          <label class="field grow">目次ページの名前<input type="text" data-toc="title" maxlength="200" autocomplete="off"></label>
+        </div>
+        <div class="field-row">
+          <label class="field grow">デザイン<select data-toc="style" id="toc-style"></select></label>
+          <label class="field" id="toc-color-field">色<select data-toc="color" id="toc-color"></select></label>
+        </div>
+        <div class="field-row">
+          <label class="field">並べ方
+            <select data-toc="columns">
+              <option value="auto">自動</option>
+              <option value="1">1列</option>
+              <option value="2">2列</option>
+            </select>
+          </label>
+          <label class="field">入れる見出し
+            <select data-toc="depth">
+              <option value="1">大見出しだけ</option>
+              <option value="2">中見出しまで</option>
+              <option value="3">小見出しまで</option>
+            </select>
+          </label>
+          <label class="field">場所
+            <select data-toc="position">
+              <option value="start">最初のページ</option>
+              <option value="after-first">表紙（1ページ目）の次</option>
+            </select>
+          </label>
+        </div>
+        <p class="note marks-hint">並べ方の「自動」は、1列で1ページに入りきらないときに2列にします。目次の行を押すと、そのページへ移ります。</p>
+        <label class="choice" id="toc-keep-field"><input type="checkbox" id="toc-keep"><span>読み込んだPDFのしおり・リンクを残す（しおりは目次にも入ります）<span id="toc-original-count"></span></span></label>
       </div>
       <figure class="marks-preview">
         <div class="marks-preview-frame"><img id="toc-preview-img" alt="目次ページの見本"><div class="spinner" id="toc-preview-spinner" hidden></div></div>
@@ -1444,9 +1428,9 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
     </div>
     <p class="form-error" id="toc-error" role="alert"></p>
     <div class="actions row">
-      <button type="button" class="btn subtle danger-text marks-clear" data-action="toc-clear">すべて外す</button>
+      <button type="button" class="btn subtle danger-text marks-clear" data-action="toc-remove-page">目次ページをなくす</button>
       <button type="button" class="btn subtle" data-action="toc-cancel">キャンセル</button>
-      <button type="submit" class="btn primary">決定</button>
+      <button type="submit" class="btn primary" id="toc-submit">決定</button>
     </div>
   </form>
 </dialog>
