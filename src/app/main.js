@@ -33,8 +33,10 @@ import {
   setHeadings,
   setBackLink,
   setToc,
+  arrangeWithToc,
+  TOC_SLOT,
 } from '../core/page-list.js';
-import { describeToc, headingBadge, normalizeToc } from '../core/outline.js';
+import { describeToc, headingBadge, normalizeToc, tocInsertIndex } from '../core/outline.js';
 import { describeMarks, hasMarks } from '../core/marks.js';
 import { eraseRegions, hasRedactions } from '../core/annotations.js';
 import { COMPRESS_LEVELS } from '../core/compress.js';
@@ -1714,7 +1716,7 @@ function placeTocCards() {
   clearTimeout(tocCardTimer);
   const toc = normalizeToc(doc.toc);
   if (!toc.page.enabled || doc.pages.length === 0) return;
-  const at = toc.page.position === 'after-first' && doc.pages.length > 1 ? 1 : 0;
+  const at = tocInsertIndex(toc.page, doc.pages.map((p) => p.id));
   const insert = (cards) => {
     for (const card of els.grid.querySelectorAll('.toc-card')) card.remove();
     const before = els.grid.querySelectorAll('.page-card')[at] ?? null;
@@ -1760,6 +1762,7 @@ function tocCard(k, url, count = 1) {
   const li = document.createElement('li');
   li.className = 'toc-card';
   li.dataset.toc = String(k);
+  li.dataset.dragKey = TOC_SLOT; // ドラッグで、ほかのページと同じように動かせる
   const thumb = document.createElement('div');
   thumb.className = 'thumb';
   const number = document.createElement('span');
@@ -2108,15 +2111,38 @@ document.addEventListener('click', (event) => {
   if (opTarget) onPageOp(opTarget.dataset.op, opTarget.closest('[data-id]').dataset.id);
 });
 
-// 選んだページのうちの1枚をドラッグしたときは、選んだページをまとめて動かす
-enableDragReorder(els.grid, (pageId, insertBefore) => {
+// 選んだページのうちの1枚をドラッグしたときは、選んだページをまとめて動かす。
+// 目次ページのカードも並びに入っているので、ページと目次ページの場所をまとめて決める
+enableDragReorder(els.grid, (key, insertBefore, keys) => {
+  if (key === TOC_SLOT) {
+    update(arrangeWithToc(doc, reorderKeys(keys, [TOC_SLOT], insertBefore)), '目次ページの移動');
+    const at = tocInsertIndex(normalizeToc(doc.toc).page, doc.pages.map((p) => p.id));
+    toast(at === 0 ? '目次ページを最初に移動しました' : `目次ページを${at}ページ目の後ろに移動しました`);
+    return;
+  }
+  const pageId = key;
   const ids = mode === 'detail' && selected.has(pageId) && selected.size > 1 ? selectedIds() : [pageId];
-  update(movePagesBefore(doc, ids, insertBefore), '並べ替え');
+  if (keys.includes(TOC_SLOT)) update(arrangeWithToc(doc, reorderKeys(keys, ids, insertBefore)), '並べ替え');
+  else update(movePagesBefore(doc, ids, insertBefore), '並べ替え');
   // 動かしたことがはっきり分かるよう、移動したページを光らせて、何番目になったかを知らせる
   const position = doc.pages.findIndex((p) => ids.includes(p.id)) + 1;
   for (const id of ids) els.grid.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.add('just-moved');
   toast(ids.length > 1 ? `${ids.length}ページを${position}番目に移動しました` : `${position}番目に移動しました`);
 });
+
+/**
+ * 並び（ページIDと目次ページの印）で、moving を insertBefore 番目の前に動かした並びを作る。
+ * 目次ページが2枚以上あるときは、カードの数だけ印が並んでいるので、1つにまとめる。
+ */
+function reorderKeys(keys, moving, insertBefore) {
+  const set = new Set(moving);
+  const order = [
+    ...keys.slice(0, insertBefore).filter((k) => !set.has(k)),
+    ...moving,
+    ...keys.slice(insertBefore).filter((k) => !set.has(k)),
+  ];
+  return order.filter((k, i) => k !== TOC_SLOT || order.indexOf(TOC_SLOT) === i);
+}
 
 // 詳細モード：ページのクリックで選ぶ、ダブルクリックで大きく見る
 els.grid.addEventListener('click', (event) => {

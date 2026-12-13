@@ -11,7 +11,7 @@ import { normalizeMarks } from './marks.js';
 import { normalizeFormValues } from './forms.js';
 import { annotationSourceIds, normalizeAnnotations } from './annotations.js';
 import { normalizeCrop, normalizeLayout } from './imposition.js';
-import { isDefaultToc, normalizeBackLink, normalizeHeadings, normalizeToc } from './outline.js';
+import { isDefaultToc, normalizeBackLink, normalizeHeadings, normalizeToc, tocInsertIndex, tocPositionAt } from './outline.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -205,10 +205,47 @@ export function duplicatePages(doc, pageIds, ids = []) {
   return { doc: { ...doc, pages }, newIds };
 }
 
-/** ページを削除する。使われなくなった元データは pruneSources で片付ける */
+/**
+ * ページを削除する。使われなくなった元データは pruneSources で片付ける。
+ * 目次ページをすぐ後ろに置いていたページを消したときは、目次ページは同じ場所に残す（前に残るページの後ろへ）。
+ */
 export function removePages(doc, pageIds) {
   const ids = toIdSet(doc, pageIds);
-  return { ...doc, pages: doc.pages.filter((p) => !ids.has(p.id)) };
+  const next = { ...doc, pages: doc.pages.filter((p) => !ids.has(p.id)) };
+  if (doc.toc?.page?.position === 'after' && ids.has(doc.toc.page.after)) {
+    const at = tocInsertIndex(doc.toc.page, doc.pages.map((p) => p.id));
+    const before = doc.pages.slice(0, at).filter((p) => !ids.has(p.id)).length;
+    return setToc(next, { ...doc.toc, page: withTocPosition(doc.toc.page, tocPositionAt(before, next.pages.map((p) => p.id))) });
+  }
+  return next;
+}
+
+/** 目次ページの場所の設定を置き換える（after は場所が after のときだけ持つ） */
+function withTocPosition(page, position) {
+  const { after, ...rest } = page;
+  return { ...rest, ...position };
+}
+
+/** 目次ページの場所を表す、並びの中の印（arrangeWithToc に渡す） */
+export const TOC_SLOT = 'toc';
+
+/**
+ * 目次ページも含めた並び（ページIDと TOC_SLOT）で、ページと目次ページの場所をまとめて決める（ドラッグで並べ替えたとき）。
+ * 目次ページは「すぐ前のページの後ろ」（前にページがなければ最初）として覚える。
+ * @param {Array<string>} order ページIDをすべて1回ずつと、TOC_SLOT を1つ
+ */
+export function arrangeWithToc(doc, order) {
+  assertDocument(doc);
+  const pageIds = order.filter((id) => id !== TOC_SLOT);
+  const byId = new Map(doc.pages.map((p) => [p.id, p]));
+  if (pageIds.length !== doc.pages.length || new Set(pageIds).size !== pageIds.length || pageIds.some((id) => !byId.has(id))) {
+    throw new Error('並びに、すべてのページが1回ずつ入っていません');
+  }
+  if (order.filter((id) => id === TOC_SLOT).length !== 1) throw new Error('並びに、目次ページの場所が1つ入っていません');
+  const pages = pageIds.map((id) => byId.get(id));
+  const toc = normalizeToc(doc.toc);
+  const position = tocPositionAt(order.indexOf(TOC_SLOT), pageIds);
+  return setToc({ ...doc, pages }, { ...toc, page: withTocPosition(toc.page, position) });
 }
 
 /** ページを回転する。delta は90の倍数（負の値は左回り） */

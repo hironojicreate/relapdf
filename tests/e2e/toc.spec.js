@@ -261,3 +261,56 @@ test('しおり作成で「目次に戻る」リンクを付ける（文字と�
   expect(result.pages[2].links).toContain(0);
   expect(result.pages[3].links).not.toContain(0);
 });
+
+test('目次ページのカードを、ほかのページと同じようにドラッグで好きな場所へ動かせる', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'pc', 'マウスでのドラッグはPCで確かめる');
+  await page.goto('./');
+  await page.click('[data-mode="detail"]');
+  await page.setInputFiles('#input-files', [fixture('sample-3pages.pdf')]);
+  await expect(cards(page)).toHaveCount(3);
+  await cards(page).nth(0).locator('[data-op="more"]').click();
+  await page.locator('#card-menu [data-menu="heading"]').click();
+  await page.locator('#heading-title').fill('はじめに');
+  await page.locator('#heading-dialog button[type="submit"]').click();
+  await page.locator('#toc-dialog #toc-submit').click();
+  await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
+  const order = () => page.locator('.page-grid > li').evaluateAll((items) => items.map((li) => (li.classList.contains('toc-card') ? '目次' : li.querySelector('.page-no').textContent)));
+  expect(await order()).toEqual(['目次', '1', '2', '3']);
+
+  // 目次ページを、2ページ目の後ろへ
+  const drag = async (from, to) => {
+    const a = await from.locator('.thumb').boundingBox();
+    const b = await to.locator('.thumb').boundingBox();
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width * 0.8, b.y + b.height / 2, { steps: 8 });
+    await page.mouse.up();
+  };
+  await drag(page.locator('.toc-card'), cards(page).nth(1));
+  await expect(page.locator('#toast')).toContainText('目次ページを2ページ目の後ろに移動しました');
+  await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
+  expect(await order()).toEqual(['1', '2', '目次', '3']);
+  // 目次ページをつかんでも、ページを囲んで選んだことにはならない
+  await expect(page.locator('.page-card.selected')).toHaveCount(0);
+
+  // ページを目次ページの後ろへ動かしても、目次ページは同じ場所に残る（1ページ目を、目次ページの後ろへ）
+  await drag(cards(page).nth(0), page.locator('.toc-card'));
+  await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
+  expect(await order()).toEqual(['1', '目次', '2', '3']);
+  expect(await page.evaluate(() => window.__relapdf.getDoc().pages.map((p) => p.content.pageIndex))).toEqual([1, 0, 2]);
+
+  // 元に戻すと、目次ページも前の場所へ
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
+  expect(await order()).toEqual(['1', '2', '目次', '3']);
+
+  // できたPDFでも、置いた場所に入る（目次ページは3ページ目。行を押すと「はじめに」の1ページ目へ）
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="export"]:visible')]);
+  const result = await readPdf(page, await readFile(await download.path()));
+  expect(result.pages).toHaveLength(4);
+  expect(result.pages[2].links).toContain(0);
+  expect(result.outline.map((e) => [e.title, e.page])).toEqual([
+    ['はじめに', 0],
+    ['目次', 2],
+  ]);
+});

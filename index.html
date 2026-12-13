@@ -209,7 +209,7 @@ body.mode-easy .page-grid { grid-template-columns: repeat(auto-fill, minmax(140p
 /* ---- ドラッグでの並べ替え ---- */
 .grip { touch-action: none; cursor: grab; }
 body.mode-detail .thumb { cursor: grab; }
-.page-card.dragging {
+.page-card.dragging, .toc-card.dragging {
   position: relative; z-index: 20; opacity: .92; cursor: grabbing;
   box-shadow: 0 12px 32px rgba(20, 30, 50, .28); transition: none;
 }
@@ -237,7 +237,7 @@ body.is-marquee { user-select: none; -webkit-user-select: none; }
 /* 長押しのときに、写真のメニューや文字の選択が出ないようにする */
 .page-card .thumb, .page-card .thumb img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* 移動したページを少しの間光らせる */
-.page-card.just-moved { animation: just-moved 1.4s ease-out; }
+.page-card.just-moved, .toc-card.just-moved { animation: just-moved 1.4s ease-out; }
 @keyframes just-moved {
   0%, 30% { box-shadow: 0 0 0 4px var(--accent); }
   100% { box-shadow: var(--shadow); }
@@ -414,7 +414,7 @@ dialog .note { margin: 0 0 16px; font-size: 13px; color: var(--text-muted); }
 }
 .select-box svg { width: 18px; height: 18px; }
 .select-box[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-.page-card.dragging[data-drag-count]::after {
+.page-card.dragging[data-drag-count]::after, .toc-card.dragging[data-drag-count]::after {
   content: attr(data-drag-count) "ページ"; position: absolute; top: -10px; right: -10px; z-index: 3;
   padding: 2px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 700;
 }
@@ -1488,14 +1488,8 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
               <option value="3">小見出しまで</option>
             </select>
           </label>
-          <label class="field">場所
-            <select data-toc="position">
-              <option value="start">最初のページ</option>
-              <option value="after-first">表紙（1ページ目）の次</option>
-            </select>
-          </label>
         </div>
-        <p class="note marks-hint">並べ方の「自動」は、1列で1ページに入りきらないときに2列にします。目次の行を押すと、そのページへ移ります。</p>
+        <p class="note marks-hint">並べ方の「自動」は、1列で1ページに入りきらないときに2列にします。目次の行を押すと、そのページへ移ります。目次ページは、はじめは先頭に入ります。ほかのページと同じように、カードをドラッグして好きな場所へ動かせます。</p>
         <label class="choice" id="toc-keep-field"><input type="checkbox" id="toc-keep"><span>読み込んだPDFのしおり・リンクを残す（しおりは目次にも入ります）<span id="toc-original-count"></span></span></label>
       </div>
       <figure class="marks-preview">

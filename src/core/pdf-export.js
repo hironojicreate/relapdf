@@ -28,7 +28,7 @@ import { eraseOnPage, viewRectToPageRect } from './content-erase.js';
 import { cropToPageBox, hasLayout, normalizeLayout, planSheets } from './imposition.js';
 import { normalizeRotation } from './page-list.js';
 import { countLinks, finishLinks, addLink, prepareLinks, readLinks, readOutline, writeOutline } from './pdf-outline.js';
-import { backLinkLayout, layoutTocPages, mergeOutlineEntries, normalizeToc, outlineTree, pageLabel } from './outline.js';
+import { backLinkLayout, layoutTocPages, mergeOutlineEntries, normalizeToc, outlineTree, pageLabel, tocInsertIndex } from './outline.js';
 
 export const APP_NAME = 'RelaPDF';
 
@@ -263,6 +263,7 @@ export async function exportPdf(doc, options) {
   let tocInfo = null;
   if (toc.page.enabled) {
     const result = await insertTocPages(out, entries, toc.page, {
+      at: tocInsertIndex(toc.page, doc.pages.map((p) => p.id)),
       font: await fontFor(out),
       label: (i) => pageLabel(layout ? Math.floor(i / layout.nup) : i, hasMarks(doc.marks) ? normalizeMarks(doc.marks) : null),
     });
@@ -305,11 +306,10 @@ export async function exportPdf(doc, options) {
  * @returns {Promise<{entries: Array, info: {pageIndex: number, count: number}} | null>}
  *   entries は、目次ページを入れたあとのページ番号にずらし、目次ページ自体も加えたしおりの項目
  */
-async function insertTocPages(out, entries, settings, { font, label }) {
+async function insertTocPages(out, entries, settings, { at, font, label }) {
   const listed = entries.filter((e) => e.level <= settings.depth);
   if (listed.length === 0) return null;
   const measure = (text, size) => font.widthOfTextAtSize(text, size);
-  const at = settings.position === 'after-first' && out.getPageCount() > 1 ? 1 : 0;
   // 目次ページの大きさは、最初のページを画面で見たときの大きさにそろえる
   const first = viewOf(out.getPage(0));
   const size = { width: first.width, height: first.height };

@@ -4,6 +4,7 @@
 // - タッチ：ページを長押し（約0.4秒）してから動かす。かんたんモードの「つまみ」は押した瞬間から動かせる
 // ドラッグ中は、落ちる場所に太い線と「○番目へ」を出す。画面の端に近づくと自動でスクロールする。
 // 選んだページが複数あるとき（詳細モード）に、そのうちの1枚をつかむと、選んだページをまとめて動かす。
+// 目次ページのカード（.toc-card）も、ほかのページと同じように動かせる（目次ページが2枚以上なら、まとめて動く）。
 
 import { dropTargetAt, positionAfterMove } from '../web/reorder.js';
 
@@ -13,10 +14,18 @@ const TOUCH_SLOP = 10; // 長押しの間にこれ以上動いたら、ドラッ
 const EDGE = 80; // 画面の上下の端からこの距離に入ったら自動スクロール
 const MARKER_GAP = 6; // 線をページの端からどれだけ離すか（ページの間のすき間の半分）
 
+const ITEMS = '.page-card, .toc-card';
+
+/** カードの名前（ページはページID、目次ページのカードは data-drag-key） */
+function keyOf(card) {
+  return card.dataset.dragKey ?? card.dataset.id;
+}
+
 /**
  * @param {HTMLElement} grid ページの一覧
- * @param {(pageId: string, insertBefore: number) => void} onDrop
- *   離したとき。insertBefore は「今の並びで、何番目のページの前に入れるか」（0〜ページ数）
+ * @param {(key: string, insertBefore: number, keys: string[]) => void} onDrop
+ *   離したとき。key はつかんだカードの名前、keys は今の並び（目次ページのカードも含む）の名前。
+ *   insertBefore は「今の並び（keys）で、何番目のカードの前に入れるか」（0〜カードの数）
  */
 export function enableDragReorder(grid, onDrop) {
   let state = null;
@@ -24,7 +33,7 @@ export function enableDragReorder(grid, onDrop) {
 
   grid.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || state) return;
-    const card = event.target.closest('.page-card');
+    const card = event.target.closest(ITEMS);
     if (!card) return;
     const handle = event.target.closest('[data-drag-handle]');
     const touch = event.pointerType !== 'mouse';
@@ -48,7 +57,7 @@ export function enableDragReorder(grid, onDrop) {
   });
 
   function cards() {
-    return [...grid.querySelectorAll('.page-card')];
+    return [...grid.querySelectorAll(ITEMS)];
   }
 
   function begin() {
@@ -56,11 +65,20 @@ export function enableDragReorder(grid, onDrop) {
     const list = cards();
     state.started = true;
     state.fromIndex = list.indexOf(state.card);
-    // 選んだページのうちの1枚をつかんだときは、まとめて動かす
-    const selected = state.card.classList.contains('selected') ? list.filter((c) => c.classList.contains('selected')) : [];
-    state.multi = selected.length > 1;
-    state.movingIndexes = state.multi ? selected.map((c) => list.indexOf(c)) : [state.fromIndex];
-    if (state.multi) state.card.dataset.dragCount = String(selected.length);
+    // 選んだページのうちの1枚をつかんだときは、まとめて動かす。目次ページのカードは、目次ページをまとめて動かす
+    state.toc = state.card.classList.contains('toc-card');
+    const group = state.toc
+      ? list.filter((c) => c.classList.contains('toc-card'))
+      : state.card.classList.contains('selected')
+        ? list.filter((c) => c.classList.contains('selected'))
+        : [];
+    // 選んだページは飛び飛びのこともあるので、いつも動かすとみなす。目次ページは続いているので、同じ場所なら動かさない
+    state.multi = !state.toc && group.length > 1;
+    state.movingIndexes = group.length > 1 ? group.map((c) => list.indexOf(c)) : [state.fromIndex];
+    state.fromIndex = state.movingIndexes[0];
+    state.pageFlags = list.map((c) => c.classList.contains('page-card'));
+    state.keys = list.map(keyOf); // 離したときの並びは、つかんだときの並びで数える
+    if (group.length > 1) state.card.dataset.dragCount = String(group.length);
     state.rects = list.map((c) => {
       const r = c.getBoundingClientRect();
       return { left: r.left + scrollX, top: r.top + scrollY, width: r.width, height: r.height };
@@ -93,7 +111,13 @@ export function enableDragReorder(grid, onDrop) {
     const r = state.rects[target.anchor];
     const x = target.side === 'before' ? r.left - MARKER_GAP : r.left + r.width + MARKER_GAP;
     Object.assign(marker.style, { left: `${x}px`, top: `${r.top - 4}px`, height: `${r.height + 8}px` });
-    marker.querySelector('span').textContent = `${to + 1}番目へ`;
+    // 番号は、ページだけで数える（目次ページのカードは数えない）
+    const pagesBefore = state.pageFlags.filter((isPage, i) => isPage && i < target.insertBefore && !state.movingIndexes.includes(i)).length;
+    marker.querySelector('span').textContent = state.toc
+      ? pagesBefore === 0
+        ? '最初へ'
+        : `${pagesBefore}ページ目の後ろへ`
+      : `${pagesBefore + 1}番目へ`;
     marker.hidden = false;
   }
 
@@ -115,6 +139,7 @@ export function enableDragReorder(grid, onDrop) {
     const movingIndexes = state.movingIndexes ?? [];
     const multi = state.multi;
     const fromIndex = state.fromIndex;
+    const keys = state.keys;
     state = null;
     clearTimeout(pressTimer);
     if (!started) return;
@@ -127,7 +152,7 @@ export function enableDragReorder(grid, onDrop) {
     swallowNextClick();
     if (!commit || !target) return;
     if (!multi && positionAfterMove(target.insertBefore, movingIndexes) === fromIndex) return;
-    onDrop(card.dataset.id, target.insertBefore);
+    onDrop(keyOf(card), target.insertBefore, keys);
   }
 
   // ドラッグを離した直後の「クリック」で、補正画面などが開いたり選択が変わったりしないようにする
@@ -174,7 +199,7 @@ export function enableDragReorder(grid, onDrop) {
   );
   // 長押しのときに、写真の保存などのメニューが出ないようにする
   grid.addEventListener('contextmenu', (event) => {
-    if (state || event.target.closest('.page-card .thumb')) event.preventDefault();
+    if (state || event.target.closest('.page-card .thumb, .toc-card .thumb')) event.preventDefault();
   });
 }
 

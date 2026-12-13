@@ -48,7 +48,8 @@ export function createTocDialog({ getDoc, onApply, renderPreview }) {
 
   /** 画面の入力から設定を作る（目次ページは作る設定にする） */
   function read() {
-    const page = { enabled: true };
+    // 目次ページの場所（ドラッグで決める）など、この画面にない設定は今のまま
+    const page = { ...normalizeToc(getDoc().toc).page, enabled: true };
     for (const field of fields) {
       const key = field.dataset.toc;
       page[key] = key === 'depth' ? Number(field.value) : field.value;

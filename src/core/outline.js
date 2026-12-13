@@ -34,8 +34,13 @@ export const TOC_COLORS = Object.freeze({
 /** 目次ページの並べ方。auto は、1列で1ページに入りきらないときだけ2列にする */
 export const TOC_COLUMNS = Object.freeze(['auto', '1', '2']);
 
-/** 目次ページを入れる場所。after-first は表紙（1ページ目）の次 */
-export const TOC_POSITIONS = Object.freeze(['start', 'after-first']);
+/**
+ * 目次ページを入れる場所。
+ * - start：最初
+ * - after：`after`（ページID）のページのすぐ後ろ（ドラッグで好きな場所に動かしたとき）
+ * - after-first：表紙（1ページ目）の次（前の版の設定。読み込めるように残す）
+ */
+export const TOC_POSITIONS = Object.freeze(['start', 'after', 'after-first']);
 
 /** 「目次に戻る」リンクの場所（画面で見たときの向きで） */
 export const BACK_LINK_POSITIONS = Object.freeze(['top-right', 'top-left', 'bottom-right', 'bottom-left']);
@@ -113,8 +118,35 @@ export function normalizeToc(toc) {
   if (!TOC_COLORS[page.color]) throw new Error(`目次の色が不正です: ${page.color}`);
   if (!TOC_COLUMNS.includes(page.columns)) throw new Error(`目次の並べ方が不正です: ${page.columns}`);
   if (!TOC_POSITIONS.includes(page.position)) throw new Error(`目次ページの場所が不正です: ${page.position}`);
+  if (page.position === 'after') {
+    if (typeof page.after !== 'string' || !page.after) throw new Error('目次ページを入れる場所のページがありません');
+  } else delete page.after;
   if (!HEADING_LEVELS.includes(page.depth)) throw new Error(`目次に入れる見出しの段が不正です: ${page.depth}`);
   return { keepOriginal: toc.keepOriginal === undefined ? base.keepOriginal : Boolean(toc.keepOriginal), page };
+}
+
+/**
+ * 目次ページを、ページの並びの何番目に入れるか（0〜ページ数）。
+ * 後ろに付けるページがなくなっていれば、最初に入れる。
+ * @param {object} page normalizeToc した設定の page
+ * @param {string[]} pageIds ページの並び
+ */
+export function tocInsertIndex(page, pageIds) {
+  if (page.position === 'after-first') return pageIds.length > 1 ? 1 : 0;
+  if (page.position === 'after') {
+    const index = pageIds.indexOf(page.after);
+    return index < 0 ? 0 : index + 1;
+  }
+  return 0;
+}
+
+/**
+ * 目次ページを index 番目（0〜ページ数）に入れる場所の設定。
+ * 前にページがあれば「そのページの後ろ」、なければ「最初」。
+ * @returns {{position: string, after?: string}}
+ */
+export function tocPositionAt(index, pageIds) {
+  return index <= 0 || pageIds.length === 0 ? { position: 'start' } : { position: 'after', after: pageIds[Math.min(index, pageIds.length) - 1] };
 }
 
 /** 初期設定から変えたところがあるか（なければ、ページリストには null で持つ） */

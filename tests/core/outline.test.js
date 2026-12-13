@@ -15,6 +15,7 @@ import {
   headingBadge,
   normalizeBackLink,
   pageLabel,
+  tocInsertIndex,
 } from '../../src/core/outline.js';
 import {
   addSource,
@@ -34,6 +35,9 @@ import {
   setMarks,
   setToc,
   splitDocument,
+  arrangeWithToc,
+  TOC_SLOT,
+  validateDocument,
 } from '../../src/core/page-list.js';
 import { exportPdf, inspectPdf } from '../../src/core/pdf-export.js';
 
@@ -338,4 +342,66 @@ test('書き出し：「目次に戻る」リンクは、目次ページがあ�
   const r = back[1].rect;
   assert.ok(r[0] < 60 && r[3] > 780, JSON.stringify(r));
   await pdf.destroy();
+});
+
+test('目次ページの場所：ドラッグで好きな場所に置き、ページを動かす・消すときも場所を保つ', async () => {
+  const { doc: base } = await setup();
+  let doc = setToc(base, { page: { enabled: true } });
+  const ids = () => doc.pages.map((p) => p.id);
+  const at = () => tocInsertIndex(normalizeToc(doc.toc).page, ids());
+  assert.equal(at(), 0);
+  // b の後ろへ
+  doc = arrangeWithToc(doc, ['a', 'b', TOC_SLOT, 'c', 'd']);
+  assert.deepEqual(normalizeToc(doc.toc).page.position, 'after');
+  assert.equal(doc.toc.page.after, 'b');
+  assert.equal(at(), 2);
+  assert.ok(validateDocument(doc));
+  // ページの並べ替えと一緒に（c を目次ページの前へ）
+  doc = arrangeWithToc(doc, ['a', 'b', 'c', TOC_SLOT, 'd']);
+  assert.deepEqual(ids(), ['a', 'b', 'c', 'd']);
+  assert.equal(doc.toc.page.after, 'c');
+  doc = arrangeWithToc(doc, ['d', 'a', 'b', 'c', TOC_SLOT]);
+  assert.deepEqual(ids(), ['d', 'a', 'b', 'c']);
+  assert.equal(at(), 4);
+  // すぐ前のページを消すと、その前に残るページの後ろ（同じ場所）に残る
+  doc = removePages(doc, ['c']);
+  assert.equal(doc.toc.page.after, 'b');
+  assert.equal(at(), 3);
+  doc = removePages(doc, ['d', 'a', 'b']);
+  assert.equal(normalizeToc(doc.toc).page.position, 'start');
+  assert.equal(doc.toc.page.after, undefined);
+  // 最初へ
+  doc = arrangeWithToc(setToc(base, { page: { enabled: true, position: 'after', after: 'a' } }), [TOC_SLOT, 'a', 'b', 'c', 'd']);
+  assert.equal(normalizeToc(doc.toc).page.position, 'start');
+  // 並びがおかしいときはエラー
+  assert.throws(() => arrangeWithToc(doc, ['a', 'b', 'c', 'd']));
+  assert.throws(() => arrangeWithToc(doc, ['a', 'b', TOC_SLOT, 'c']));
+  assert.throws(() => normalizeToc({ page: { position: 'after' } }));
+  // 前の版の「表紙の次」も読める。後ろに付けるページがなくなっていれば最初
+  assert.equal(tocInsertIndex(normalizeToc({ page: { position: 'after-first' } }).page, ['a', 'b']), 1);
+  assert.equal(tocInsertIndex(normalizeToc({ page: { position: 'after', after: 'zz' } }).page, ['a', 'b']), 0);
+});
+
+test('書き出し：目次ページは、置いた場所（3ページ目の後ろ）に入る', async () => {
+  const { doc: base, options } = await setup();
+  let doc = setHeadings(base, { a: [{ title: '第1章', level: 1 }], d: [{ title: '第2章', level: 1 }] });
+  doc = setToc(doc, { keepOriginal: false, page: { enabled: true } });
+  doc = arrangeWithToc(doc, ['a', 'b', 'c', TOC_SLOT, 'd']);
+  let info = null;
+  const result = await inspect(await exportPdf(doc, { ...options, onToc: (i) => (info = i) }));
+  assert.deepEqual(info, { pageIndex: 3, count: 1 });
+  assert.equal(result.pageCount, 5);
+  // 目次ページ（4ページ目）の行は、第1章→1ページ目、第2章→5ページ目
+  assert.deepEqual(
+    result.links.filter((l) => l.page === 3).map((l) => l.to),
+    [0, 4],
+  );
+  assert.deepEqual(
+    result.outline.map((e) => [e.title, e.page]),
+    [
+      ['第1章', 0],
+      ['目次', 3],
+      ['第2章', 4],
+    ],
+  );
 });

@@ -23,7 +23,7 @@ export function enableMarqueeSelect(area, { enabled, cards, onSelect }) {
   area.addEventListener('pointerdown', (event) => {
     if (event.pointerType !== 'mouse' || event.button !== 0 || !enabled()) return;
     // ページ・ボタン・入力欄の上からは始めない（ページのドラッグやクリックと区別する）
-    if (event.target.closest('.page-card, button, input, select, textarea, label, a, dialog, header, footer, .toolbar, .selection-bar')) return;
+    if (event.target.closest('.page-card, .toc-card, button, input, select, textarea, label, a, dialog, header, footer, .toolbar, .selection-bar')) return;
     state = {
       pointerId: event.pointerId,
       startX: event.pageX,

@@ -99,7 +99,8 @@ RelaPDFの中心となるデータ構造です。実装は `src/core/page-list.j
   page: {              // 目次ページ
     enabled: false, title: '目次',
     style: 'simple'|'classic'|'band'|'side'|'card', color: 'navy'|'blue'|'green'|'wine'|'orange'|'charcoal',
-    columns: 'auto'|'1'|'2', position: 'start'|'after-first', depth: 1|2|3  // 目次に入れる見出しの段
+    columns: 'auto'|'1'|'2', depth: 1|2|3,  // depth は目次に入れる見出しの段
+    position: 'start'|'after'|'after-first', after: pageId  // 目次ページの場所。after はそのページのすぐ後ろ（after-first は前の版の「表紙の次」）
   }
 }
 ```
@@ -158,6 +159,7 @@ PDFを書き出すときに、すべてのページへ書き込む文字の設�
 | `setHeadings(doc, { pageId: headings })` | ページの見出しをまとめて置き換える（空の配列で外す） |
 | `setBackLink(doc, pageId, backLink \| null)` | ページの「目次に戻る」リンクを設定する・外す |
 | `setToc(doc, toc \| null)` | 目次・しおりの設定をする（null・初期設定なら持たない） |
+| `arrangeWithToc(doc, order)` | 目次ページも含めた並び（ページIDと `TOC_SLOT`）で、ページの順と目次ページの場所をまとめて決める（ドラッグ） |
 | `pruneSources(doc)` | 使われていない元データを取り除く |
 | `extractPages(doc, pageIds)` | 選んだページを新しいページリストとして取り出す |
 | `splitDocument(doc, splitBefore)` | 指定したページの手前で区切って複数に分ける |
