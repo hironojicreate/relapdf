@@ -18,7 +18,7 @@ function lastBackLink() {
 /**
  * @param {object} deps
  * @param {(pageId: string, heading: {title: string, level: number} | null, backLink: {text: string, position: string} | null) => void} deps.onApply
- *   決定（heading が null なら見出しを外す。backLink が null ならリンクを付けない）
+ *   決定（heading が null なら見出しを削除。backLink が null ならリンクを付けない）
  * @param {() => boolean} deps.hasTocPage 目次ページを作る設定か（説明の文を変える）
  */
 export function createHeadingDialog({ onApply, hasTocPage }) {
@@ -29,6 +29,7 @@ export function createHeadingDialog({ onApply, hasTocPage }) {
   const level = $('#heading-level');
   const caption = $('#heading-page');
   const clear = form.querySelector('[data-action="heading-clear"]');
+  const heading = $('#heading-dialog-title');
   const backSection = $('#back-link-section');
   const backEnabled = $('#back-link-enabled');
   const backText = $('#back-link-text');
@@ -49,7 +50,11 @@ export function createHeadingDialog({ onApply, hasTocPage }) {
   function open(page, index, guess) {
     pageId = page.id;
     const current = page.headings?.[0];
-    caption.textContent = `${index + 1}ページ目に見出しを付けます。PDFのしおりになり、目次ページにも入ります。`;
+    // すでに見出しがあれば「しおり編集」、なければ「しおり作成」
+    heading.textContent = current ? 'しおり編集（見出し）' : 'しおり作成（見出し）';
+    caption.textContent = current
+      ? `${index + 1}ページ目の見出しを変えます。PDFのしおりと、目次ページに入ります。`
+      : `${index + 1}ページ目に見出しを付けます。PDFのしおりになり、目次ページにも入ります。`;
     title.value = current?.title ?? '';
     title.placeholder = '例：第1章 はじめに';
     level.value = String(current?.level ?? 1);

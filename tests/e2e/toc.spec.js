@@ -159,12 +159,17 @@ test('上の「目次ページ」ボタンで作る・編集する・なくす�
   await expect(page.locator('#toc-status')).toContainText('見出し1件');
   await expect(cards(page).nth(0).locator('.badge')).toHaveText('はじめに ↩');
 
-  // 見出しを外す
+  // 見出しがあるページは「しおり編集」。しおり（見出し）を削除すると「しおり作成」に戻る
   await cards(page).nth(0).locator('[data-op="more"]').click();
+  await expect(page.locator('#card-menu [data-menu="heading"]')).toHaveText('しおり編集');
   await page.locator('#card-menu [data-menu="heading"]').click();
+  await expect(page.locator('#heading-dialog-title')).toHaveText('しおり編集（見出し）');
   await expect(page.locator('#heading-title')).toHaveValue('はじめに');
+  await expect(page.locator('#heading-dialog [data-action="heading-clear"]')).toHaveText('しおり（見出し）を削除');
   await page.locator('#heading-dialog [data-action="heading-clear"]').click();
   await expect(page.locator('#toc-status')).toBeHidden();
+  await cards(page).nth(0).locator('[data-op="more"]').click();
+  await expect(page.locator('#card-menu [data-menu="heading"]')).toHaveText('しおり作成');
 });
 
 test('ページの［…］から、複製と、しおり作成（見出し）ができる。目次ページのカードのボタンでレイアウトを編集する', async ({ page }) => {

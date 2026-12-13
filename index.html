@@ -1258,7 +1258,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
       </div>
     </fieldset>
     <div class="actions row">
-      <button type="button" class="btn subtle danger-text marks-clear" data-action="heading-clear">見出しを外す</button>
+      <button type="button" class="btn subtle danger-text marks-clear" data-action="heading-clear">しおり（見出し）を削除</button>
       <button type="button" class="btn subtle" data-action="heading-cancel">キャンセル</button>
       <button type="submit" class="btn primary">決定</button>
     </div>
@@ -1267,7 +1267,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
 
 <div class="card-menu" id="card-menu" role="menu" hidden>
   <button type="button" role="menuitem" data-menu="duplicate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>複製</button>
-  <button type="button" role="menuitem" data-menu="heading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>しおり作成</button>
+  <button type="button" role="menuitem" data-menu="heading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span id="card-menu-heading">しおり作成</span></button>
 </div>
 
 <dialog id="properties-dialog" class="tool-dialog" aria-labelledby="properties-title">

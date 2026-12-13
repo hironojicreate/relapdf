@@ -1868,6 +1868,9 @@ function openCardMenu(pageId) {
     return;
   }
   cardMenuPage = pageId;
+  // すでに見出し（しおり）があるページは「しおり編集」
+  const hasHeading = Boolean(doc.pages.find((p) => p.id === pageId)?.headings?.length);
+  cardMenu.querySelector('#card-menu-heading').textContent = hasHeading ? 'しおり編集' : 'しおり作成';
   cardMenu.hidden = false;
   // ボタンのすぐ上（入りきらなければ下）に出す
   const rect = button.getBoundingClientRect();
@@ -1924,7 +1927,7 @@ const headingDialog = createHeadingDialog({
     next = setBackLink(next, pageId, backLink);
     update(next, '見出し');
     if (!heading) {
-      toast('見出しを外しました');
+      toast('しおり（見出し）を削除しました');
       return;
     }
     if (normalizeToc(doc.toc).page.enabled) toast(`見出し「${heading.title}」を付けました（目次ページに入ります）`);
