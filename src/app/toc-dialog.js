@@ -121,12 +121,19 @@ export function createTocDialog({ getDoc, getSelectedIds, onApply, renderPreview
     colorField.hidden = $('#toc-style').value === 'simple';
   }
 
-  function open() {
+  /**
+   * @param {object} [options]
+   * @param {boolean} [options.createPage] 「目次ページを作る」にチェックを入れて開く（しおり作成から、目次ページがまだないとき）
+   * @param {boolean} [options.focusLayout] 目次ページのレイアウトの欄を見せる（目次ページのカードから）
+   */
+  function open({ createPage = false, focusLayout = false } = {}) {
     const doc = getDoc();
     if (doc.pages.length === 0) return;
     rowsBox.replaceChildren();
     for (const page of doc.pages) for (const h of page.headings ?? []) rowsBox.append(makeRow(page.id, h));
-    writeToc(normalizeToc(doc.toc));
+    const toc = normalizeToc(doc.toc);
+    if (createPage) toc.page.enabled = true;
+    writeToc(toc);
     // 読み込んだPDFのしおり・リンクの数
     const pdfs = Object.values(doc.sources).filter((s) => s.kind === 'pdf');
     const outlines = pdfs.reduce((n, s) => n + (s.outlineCount ?? 0), 0);
@@ -137,6 +144,10 @@ export function createTocDialog({ getDoc, getSelectedIds, onApply, renderPreview
     image.removeAttribute('src');
     sync();
     dialog.showModal();
+    if (createPage || focusLayout) {
+      pageSection.scrollIntoView({ block: 'start' });
+      $('#toc-style').focus({ preventScroll: true });
+    }
     schedulePreview(0);
   }
 

@@ -145,6 +145,7 @@ PDFを書き出すときに、すべてのページへ書き込む文字の設�
 | `insertPages(doc, pages, at)` | ページを指定位置に挿入する |
 | `movePages(doc, pageIds, toIndex)` | 選んだページをまとめて移動する（選んだページ同士の順番は保つ） |
 | `removePages(doc, pageIds)` | ページを削除する |
+| `duplicatePages(doc, pageIds)` | ページを複製して、すぐ後ろに入れる（見出しは写さない） |
 | `rotatePages(doc, pageIds, delta)` | 90度単位で回転する |
 | `setPerspective(doc, pageId, perspective \| null)` | 4点補正を設定する・外す |
 | `setFilter(doc, pageIds, filter)` | 色補正を設定する |

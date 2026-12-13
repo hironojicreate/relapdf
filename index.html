@@ -418,7 +418,18 @@ dialog .note { margin: 0 0 16px; font-size: 13px; color: var(--text-muted); }
   content: attr(data-drag-count) "ページ"; position: absolute; top: -10px; right: -10px; z-index: 3;
   padding: 2px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 700;
 }
-.toc-card { position: relative; border-style: dashed; }
+.toc-card { position: relative; border-style: dashed; cursor: pointer; }
+.card-menu {
+  position: absolute; z-index: 40; min-width: 160px; padding: 6px; display: grid; gap: 2px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(20, 30, 50, .22);
+}
+.card-menu[hidden] { display: none; }
+.card-menu button {
+  display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 12px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer;
+}
+.card-menu button:hover, .card-menu button:focus-visible { background: var(--surface-2); }
+.card-menu svg { width: 18px; height: 18px; flex: none; }
 .toc-card .page-no { background: var(--text-muted); }
 .toc-card .page-actions { justify-content: center; }
 .toc-card-edit { min-height: 40px; font-size: 13px; }
@@ -1221,6 +1232,31 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
     </div>
   </form>
 </dialog>
+
+<dialog id="heading-dialog" class="tool-dialog" aria-labelledby="heading-dialog-title">
+  <form id="heading-form" novalidate>
+    <h2 id="heading-dialog-title">しおり作成（見出し）</h2>
+    <p class="meta" id="heading-page"></p>
+    <label class="field">見出し<input type="text" id="heading-title" autocomplete="off"></label>
+    <label class="field">段
+      <select id="heading-level">
+        <option value="1">大見出し</option>
+        <option value="2">中見出し</option>
+        <option value="3">小見出し</option>
+      </select>
+    </label>
+    <div class="actions row">
+      <button type="button" class="btn subtle danger-text marks-clear" data-action="heading-clear">見出しを外す</button>
+      <button type="button" class="btn subtle" data-action="heading-cancel">キャンセル</button>
+      <button type="submit" class="btn primary">決定</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="card-menu" id="card-menu" role="menu" hidden>
+  <button type="button" role="menuitem" data-menu="duplicate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>複製</button>
+  <button type="button" role="menuitem" data-menu="heading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>しおり作成</button>
+</div>
 
 <dialog id="properties-dialog" class="tool-dialog" aria-labelledby="properties-title">
   <form id="properties-form" novalidate>

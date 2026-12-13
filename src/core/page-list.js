@@ -185,6 +185,26 @@ export function movePagesBefore(doc, pageIds, insertBefore) {
   return movePages(doc, [...ids], to);
 }
 
+/**
+ * ページを複製して、それぞれのすぐ後ろに入れる。注釈・トリミング・補正なども一緒に写す（見出しは写さない）。
+ * @param {string[]} [ids] 新しいページのID（テスト用）
+ * @returns {{doc: object, newIds: string[]}}
+ */
+export function duplicatePages(doc, pageIds, ids = []) {
+  const targets = toIdSet(doc, pageIds);
+  const pages = [];
+  const newIds = [];
+  for (const page of doc.pages) {
+    pages.push(page);
+    if (!targets.has(page.id)) continue;
+    const { headings, ...rest } = page;
+    const copy = { ...structuredClone(rest), id: ids[newIds.length] ?? newId('page') };
+    pages.push(copy);
+    newIds.push(copy.id);
+  }
+  return { doc: { ...doc, pages }, newIds };
+}
+
 /** ページを削除する。使われなくなった元データは pruneSources で片付ける */
 export function removePages(doc, pageIds) {
   const ids = toIdSet(doc, pageIds);

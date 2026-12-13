@@ -157,3 +157,29 @@ export async function pdfPageLinks(sourceId, getBytes, pageIndex) {
     page.cleanup();
   }
 }
+
+/**
+ * ページの題名らしい文字（いちばん大きな文字の行）を探す。見出しの候補に使う。見つからなければ空の文字。
+ */
+export async function pdfPageTitleGuess(sourceId, getBytes, pageIndex) {
+  const pdf = await openPdf(sourceId, getBytes);
+  const page = await pdf.getPage(pageIndex + 1);
+  try {
+    const items = (await page.getTextContent()).items
+      .filter((item) => item.str?.trim())
+      .map((item) => ({ text: item.str, x: item.transform[4], y: item.transform[5], size: Math.hypot(item.transform[2], item.transform[3]) }));
+    if (items.length === 0) return '';
+    const max = Math.max(...items.map((i) => i.size));
+    // いちばん大きな文字のうち、いちばん上の行
+    const big = items.filter((i) => i.size >= max * 0.95).sort((a, b) => b.y - a.y);
+    const line = big.filter((i) => Math.abs(i.y - big[0].y) < max * 0.6).sort((a, b) => a.x - b.x);
+    return line
+      .map((i) => i.text)
+      .join('')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80);
+  } finally {
+    page.cleanup();
+  }
+}

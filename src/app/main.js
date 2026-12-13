@@ -14,6 +14,7 @@ import {
   insertPages,
   movePages,
   movePagesBefore,
+  duplicatePages,
   newId,
   PAPER_SIZES,
   pruneSources,
@@ -41,7 +42,7 @@ import { defaultFileName, sanitizeFileName, stripExtension } from '../core/filen
 import { PAPER_MODES, QUALITY_PRESETS, displayPageSize } from '../core/layout.js';
 import { createSourceStore, isQuotaError } from '../web/source-store.js';
 import { imageThumbnailUrl, loadImageFile, prepareImageForExport, recompressJpeg } from '../web/image.js';
-import { closePdf, pdfPageLinks, pdfPageSize, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
+import { closePdf, pdfPageLinks, pdfPageSize, pdfPageTitleGuess, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
 import { loadMarkFont } from '../web/fonts.js';
 import { downloadBlob } from '../web/save.js';
 import { currentMode, saveMode } from '../web/mode.js';
@@ -56,6 +57,7 @@ import { createStepHistory } from './navigation.js';
 import { createToolsDialog } from './tools-dialog.js';
 import { createMarksDialog } from './marks-dialog.js';
 import { createTocDialog } from './toc-dialog.js';
+import { createHeadingDialog } from './heading-dialog.js';
 import { createFormsDialog } from './forms-dialog.js';
 import { createPropertiesDialog } from './properties-dialog.js';
 import { createOcrDialog } from './ocr-dialog.js';
@@ -1336,10 +1338,10 @@ function renderCard(page, index, count) {
   grip.dataset.dragHandle = '';
   actions.append(
     grip,
-    iconButton('move-left', '前へ移動', ICONS.left, index === 0, 'detail-only'),
     content.type === 'image' ? iconButton('perspective', '4点補正', ICONS.perspective) : '',
     iconButton('rotate', '右に回転', ICONS.rotate),
-    iconButton('move-right', '後ろへ移動', ICONS.right, index === count - 1, 'detail-only'),
+    // 詳細モード：［…］で、複製・しおり作成を出す（並べ替えはドラッグでする）
+    iconButton('more', 'そのほかの操作（複製・しおり作成）', ICONS.more, false, 'detail-only'),
     iconButton('delete', '削除', ICONS.trash, false, 'danger'),
   );
 
@@ -1421,8 +1423,7 @@ function croppedThumbnail(page, url) {
 const svg = (body) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const ICONS = {
-  left: svg('<path d="M15 18l-6-6 6-6"/>'),
-  right: svg('<path d="M9 18l6-6-6-6"/>'),
+  more: svg('<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>'),
   rotate: svg('<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>'),
   trash: svg('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>'),
   perspective: svg('<path d="M6 5l13 2-1 12-13-2z"/><circle cx="6" cy="5" r="1.6" fill="currentColor"/><circle cx="19" cy="7" r="1.6" fill="currentColor"/><circle cx="18" cy="19" r="1.6" fill="currentColor"/><circle cx="5" cy="17" r="1.6" fill="currentColor"/>'),
@@ -1680,8 +1681,8 @@ function tocCard(k, url, count = 1) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'btn subtle toc-card-edit';
-  button.dataset.action = 'open-toc';
-  button.textContent = '目次の設定';
+  button.dataset.action = 'edit-toc-layout';
+  button.textContent = 'レイアウトを編集';
   actions.append(button);
   li.append(thumb, label, actions);
   return li;
@@ -1820,6 +1821,9 @@ function onAction(action) {
     case 'open-toc':
       tocDialog.open();
       break;
+    case 'edit-toc-layout':
+      tocDialog.open({ focusLayout: true });
+      break;
     case 'document-selected':
       toggleDocumentMode(selectedIds());
       break;
@@ -1844,6 +1848,101 @@ function onAction(action) {
   }
 }
 
+// ---- ページの［…］メニュー（複製・しおり作成） ----
+
+const cardMenu = document.querySelector('#card-menu');
+let cardMenuPage = null;
+
+function openCardMenu(pageId) {
+  const button = els.grid.querySelector(`[data-id="${CSS.escape(pageId)}"] [data-op="more"]`);
+  if (!button) return;
+  if (!cardMenu.hidden && cardMenuPage === pageId) {
+    closeCardMenu();
+    return;
+  }
+  cardMenuPage = pageId;
+  cardMenu.hidden = false;
+  // ボタンのすぐ上（入りきらなければ下）に出す
+  const rect = button.getBoundingClientRect();
+  const menu = cardMenu.getBoundingClientRect();
+  const left = Math.min(Math.max(8, rect.left + rect.width / 2 - menu.width / 2), window.innerWidth - menu.width - 8);
+  const top = rect.top - menu.height - 6 >= 8 ? rect.top - menu.height - 6 : rect.bottom + 6;
+  // 画面をスクロールしても、ボタンと一緒に動くように、ページ全体の座標で置く
+  cardMenu.style.left = `${left + window.scrollX}px`;
+  cardMenu.style.top = `${top + window.scrollY}px`;
+  button.setAttribute('aria-expanded', 'true');
+  cardMenu.querySelector('button').focus();
+}
+
+function closeCardMenu() {
+  if (cardMenu.hidden) return;
+  cardMenu.hidden = true;
+  for (const b of els.grid.querySelectorAll('[data-op="more"][aria-expanded]')) b.removeAttribute('aria-expanded');
+  cardMenuPage = null;
+}
+
+cardMenu.addEventListener('click', (event) => {
+  const item = event.target.closest('[data-menu]')?.dataset.menu;
+  const pageId = cardMenuPage;
+  closeCardMenu();
+  if (!item || !doc.pages.some((p) => p.id === pageId)) return;
+  if (item === 'duplicate') {
+    const { doc: next, newIds } = duplicatePages(doc, [pageId]);
+    update(next, '複製');
+    const index = doc.pages.findIndex((p) => p.id === newIds[0]);
+    toast(`${index + 1}番目に複製しました`);
+  } else if (item === 'heading') openHeadingDialog(pageId);
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!cardMenu.hidden && !event.target.closest('#card-menu, [data-op="more"]')) closeCardMenu();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !cardMenu.hidden) {
+    const pageId = cardMenuPage;
+    closeCardMenu();
+    els.grid.querySelector(`[data-id="${CSS.escape(pageId)}"] [data-op="more"]`)?.focus();
+    event.stopPropagation();
+  }
+}, true);
+window.addEventListener('resize', closeCardMenu);
+
+const headingDialog = createHeadingDialog({
+  onApply: (pageId, heading) => {
+    const page = doc.pages.find((p) => p.id === pageId);
+    if (!page) return;
+    // 1つ目の見出しを置き換える（目次・しおりの画面で2つ以上付けたページは、2つ目からはそのまま）
+    const rest = (page.headings ?? []).slice(1);
+    const next = setHeadings(doc, { [pageId]: heading ? [heading, ...rest] : rest });
+    update(next, '見出し');
+    if (!heading) {
+      toast('見出しを外しました');
+      return;
+    }
+    if (normalizeToc(doc.toc).page.enabled) toast(`見出し「${heading.title}」を付けました（目次ページに入ります）`);
+    else {
+      // 目次ページがまだなければ、作る画面に入る（目次ページを作る、にチェックを入れて開く）
+      toast(`見出し「${heading.title}」を付けました。目次ページの作り方を決めてください`);
+      tocDialog.open({ createPage: true });
+    }
+  },
+});
+
+/** 見出しの候補：ページの題名らしい文字（PDFのページ）、読み取った文字の最初の行（文字認識したページ） */
+async function guessHeading(page) {
+  if (page.content.type === 'pdf') {
+    const text = await pdfPageTitleGuess(page.content.sourceId, () => store.bytes(page.content.sourceId), page.content.pageIndex);
+    if (text) return text;
+  }
+  return page.ocr?.lines?.[0]?.text?.trim().slice(0, 80) ?? '';
+}
+
+function openHeadingDialog(pageId) {
+  const index = doc.pages.findIndex((p) => p.id === pageId);
+  if (index < 0) return;
+  const page = doc.pages[index];
+  headingDialog.open(page, index, () => guessHeading(page));
+}
+
 function onPageOp(op, pageId) {
   const index = doc.pages.findIndex((p) => p.id === pageId);
   if (index < 0) return;
@@ -1851,12 +1950,9 @@ function onPageOp(op, pageId) {
     case 'rotate':
       update(rotatePages(doc, [pageId], 90), '回転');
       break;
-    case 'move-left':
-      update(movePages(doc, [pageId], index - 1), '移動');
-      break;
-    case 'move-right':
-      update(movePages(doc, [pageId], index + 1), '移動');
-      break;
+    case 'more':
+      openCardMenu(pageId);
+      return;
     case 'delete':
       deletePages([pageId]);
       break;
@@ -1914,6 +2010,11 @@ enableDragReorder(els.grid, (pageId, insertBefore) => {
 
 // 詳細モード：ページのクリックで選ぶ、ダブルクリックで大きく見る
 els.grid.addEventListener('click', (event) => {
+  // 目次ページのカードを押すと、目次のレイアウトを編集する画面を開く
+  if (event.target.closest('.toc-card') && !event.target.closest('button')) {
+    tocDialog.open({ focusLayout: true });
+    return;
+  }
   if (mode !== 'detail' || event.target.closest('button')) return;
   const card = event.target.closest('.page-card');
   if (card) selectByClick(card.dataset.id, { shift: event.shiftKey });
@@ -1931,8 +2032,7 @@ els.grid.addEventListener('dblclick', (event) => {
   if (mode !== 'detail' || event.target.closest('button')) return;
   const card = event.target.closest('.page-card');
   if (card) preview.open(card.dataset.id);
-  const tocCardEl = event.target.closest('.toc-card');
-  if (tocCardEl) preview.open(`toc:${tocCardEl.dataset.toc}`);
+
 });
 // ページ以外の場所をクリックしたら、選択を外す
 els.workspace.addEventListener('click', (event) => {

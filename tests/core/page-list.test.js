@@ -204,3 +204,16 @@ test('ドラッグで離した位置の前に、選んだページをまとめ�
   assert.deepEqual(ids(movePagesBefore(doc, ['p2'], 2)), ['p1', 'p2', 'p3', 'p4'], '自分の後ろ＝動かない');
   assert.throws(() => movePagesBefore(doc, ['p1'], 5), /範囲外/);
 });
+
+test('複製：すぐ後ろにコピーを入れ、見出しは写さない', async () => {
+  const { duplicatePages, setHeadings: sh } = await import('../../src/core/page-list.js');
+  let doc = addSource(createDocument(), { id: 'pdf1', kind: 'pdf', pageCount: 2 });
+  doc = appendSourcePages(doc, 'pdf1', { ids: ['a', 'b'] });
+  doc = sh(doc, { a: [{ title: '見出し', level: 1 }] });
+  const { doc: next, newIds } = duplicatePages(doc, ['a'], ['a2']);
+  assert.deepEqual(newIds, ['a2']);
+  assert.deepEqual(next.pages.map((p) => p.id), ['a', 'a2', 'b']);
+  assert.equal(next.pages[1].headings, undefined);
+  assert.equal(next.pages[1].content.pageIndex, 0);
+  assert.notEqual(next.pages[1].content, next.pages[0].content, '中身は別のオブジェクト');
+});

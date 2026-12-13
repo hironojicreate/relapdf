@@ -104,18 +104,17 @@ test('PDFを読み込んでサムネイルを表示し、回転・並べ替え�
   await expect(cards(page)).toHaveCount(3);
   await expect(loadedThumbs(page)).toHaveCount(3, { timeout: 15_000 });
 
-  // 1ページ目を回転、2ページ目を先頭へ、3ページ目を削除
+  // 1ページ目を回転、3ページ目を削除（並べ替えはドラッグの画面テストで確かめる）
   await cards(page).nth(0).locator('[data-op="rotate"]').click();
-  await cards(page).nth(1).locator('[data-op="move-left"]').click();
   await cards(page).nth(2).locator('[data-op="delete"]').click();
   await expect(cards(page)).toHaveCount(2);
 
   const { pdf } = await exportAndDownload(page);
   expect(pdf.getPageCount()).toBe(2);
   const pages = pdf.getPages();
-  // 先頭は元の2ページ目（横向き）、次は元の1ページ目（90度回転）
-  expect(Math.round(pages[0].getSize().width)).toBe(842);
-  expect(pages[1].getRotation().angle).toBe(90);
+  // 先頭は元の1ページ目（90度回転）、次は元の2ページ目（横向き）
+  expect(pages[0].getRotation().angle).toBe(90);
+  expect(Math.round(pages[1].getSize().width)).toBe(842);
   expect(errors).toEqual([]);
 });
 
