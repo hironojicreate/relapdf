@@ -23,7 +23,7 @@ import { imagePageLayout } from './layout.js';
 import { hasMarks, marksForPage, normalizeMarks, toPageSpace } from './marks.js';
 import { compressImages } from './compress.js';
 import { fillAndFlatten, readFormFields } from './forms.js';
-import { annotationItems, eraseRegions, inEraseRegion } from './annotations.js';
+import { annotationItems, eraseRegions, fontKeyOf, inEraseRegion } from './annotations.js';
 import { eraseOnPage, viewRectToPageRect } from './content-erase.js';
 import { cropToPageBox, hasLayout, normalizeLayout, planSheets } from './imposition.js';
 import { normalizeRotation } from './page-list.js';
@@ -100,7 +100,8 @@ export async function inspectPdf(bytes) {
  * @param {'a4'|'image'} [options.paper] 写真を置く用紙
  * @param {string} [options.title] PDFのタイトル
  * @param {Date} [options.date] 作成日時
- * @param {() => Promise<{bytes: Uint8Array, fontkit: object}>} [options.getFont]
+ * @param {(key?: string) => Promise<{bytes: Uint8Array, fontkit: object, subset?: boolean}>} [options.getFont]
+ *   文字に使うフォント。key はフォントの種類（annotations.js の fontKeyOf。省略するとゴシック）
  *   書き込み（doc.marks）に使う日本語フォントと fontkit を返す。書き込みがあるときだけ呼ぶ
  * @param {{ level: 'standard'|'strong', recompressJpeg: Function, onResult?: (result: object) => void }} [options.compress]
  *   読み込んだPDFの中の画像を縮小し直す（compress.js）。写真のページは画質の設定で縮小済みなので対象外
@@ -170,20 +171,24 @@ export async function exportPdf(doc, options) {
 
   // 日本語フォントは、PDFごとに、使うときに1回だけ埋め込む（使う文字だけ。全部入れると数MBになるため）
   const fonts = new Map();
-  const fontFor = (pdf) => {
-    if (!fonts.has(pdf)) {
-      fonts.set(
-        pdf,
+  // フォントの種類（ゴシック・明朝・読み込んだフォント）ごとに、使うときに1回だけ埋め込む
+  const fontFor = (pdf, key = 'gothic') => {
+    if (!fonts.has(pdf)) fonts.set(pdf, new Map());
+    const byKey = fonts.get(pdf);
+    if (!byKey.has(key)) {
+      byKey.set(
+        key,
         (async () => {
           if (!getFont) throw new Error('文字の書き込みに使うフォントがありません');
-          const { bytes, fontkit } = await getFont();
+          const { bytes, fontkit, subset = true } = await getFont(key);
           pdf.registerFontkit(fontkit);
-          return pdf.embedFont(bytes, { subset: true });
+          return pdf.embedFont(bytes, { subset });
         })(),
       );
     }
-    return fonts.get(pdf);
+    return byKey.get(key);
   };
+
 
   // 消しゴム・文字を直した所：元からある文字・画像を、PDFの中身から消す。
   // 消せるものがなかった範囲（写真のページ・スキャンした書類など、文字が絵になっている所）は、白で塗って隠す
@@ -206,7 +211,7 @@ export async function exportPdf(doc, options) {
   }
 
   const annotated = built.filter(({ page }) => page.annotations?.length);
-  if (annotated.length > 0) await drawAnnotations(out, annotated, { loadFont: () => fontFor(out), getAnnotationImage, covers });
+  if (annotated.length > 0) await drawAnnotations(out, annotated, { loadFont: (key) => fontFor(out, key), getAnnotationImage, covers });
 
   // 文字認識（OCR）の結果を、見えない文字として重ねる（文字を検索・コピーできるようにする）
   // 写真のページは、読み取ったときと用紙の設定が違うと位置が合わないので、重ねない
@@ -483,8 +488,16 @@ async function impose(out, layout, doc, meta) {
 
 /** 注釈（文字・図形・署名や印鑑の画像）を描く */
 async function drawAnnotations(out, annotated, { loadFont, getAnnotationImage, covers }) {
-  const needsFont = annotated.some(({ page }) => page.annotations.some((a) => a.type === 'text' && a.text.trim()));
-  const font = needsFont ? await loadFont() : null;
+  // 使っているフォントの種類ごとに埋め込む
+  const fontsByKey = new Map();
+  for (const { page } of annotated) {
+    for (const a of page.annotations) {
+      if (a.type !== 'text' || !a.text.trim()) continue;
+      const key = fontKeyOf(a);
+      if (!fontsByKey.has(key)) fontsByKey.set(key, await loadFont(key));
+    }
+  }
+  const font = fontsByKey.get('gothic') ?? fontsByKey.values().next().value ?? null;
   const images = new Map(); // sourceId → 埋め込んだ画像（同じ画像は1回だけ埋め込む）
   for (const { pdfPage, page, baseRotation } of annotated) {
     for (const a of page.annotations) {
@@ -500,10 +513,10 @@ async function drawAnnotations(out, annotated, { loadFont, getAnnotationImage, c
       width: sideways ? box.height : box.width,
       height: sideways ? box.width : box.height,
       rotation: page.rotation,
-      measure: font ? (text, size) => font.widthOfTextAtSize(text, size) : null,
+      measure: font ? (text, size, key) => (fontsByKey.get(key) ?? font).widthOfTextAtSize(text, size) : null,
       covers: covers.get(page.id) ?? [],
     };
-    drawItems(pdfPage, annotationItems(page.annotations, frame), { font, images });
+    drawItems(pdfPage, annotationItems(page.annotations, frame), { font, fonts: fontsByKey, images });
   }
 }
 
@@ -562,7 +575,7 @@ const fontKeys = new WeakMap();
  * 画面で見たときの向きの座標（ポイント・左下が原点）で表した内容を、ページに描く。
  * 回転したページでは、回転前の座標に戻して、文字や図形も一緒に回す（marks.js の toPageSpace）。
  */
-function drawItems(pdfPage, items, { font, images }) {
+function drawItems(pdfPage, items, { font, fonts, images }) {
   const rotation = normalizeRotation(pdfPage.getRotation().angle);
   const box = pdfPage.getCropBox();
   const place = (x, y) => toPageSpace(rotation, box, x, y);
@@ -606,7 +619,7 @@ function drawItems(pdfPage, items, { font, images }) {
         popGraphicsState(),
       );
     } else if (item.type === 'text') {
-      pdfPage.drawText(item.text, { x: p.x, y: p.y, size: item.size, font, color, opacity: item.opacity, rotate });
+      pdfPage.drawText(item.text, { x: p.x, y: p.y, size: item.size, font: fonts?.get(item.font) ?? font, color, opacity: item.opacity, rotate });
     } else if (item.type === 'image') {
       pdfPage.drawImage(images.get(item.sourceId), { x: p.x, y: p.y, width: item.width, height: item.height, rotate });
     } else if (item.fill) {

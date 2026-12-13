@@ -505,6 +505,12 @@ dialog .actions.row { flex-direction: row; justify-content: flex-end; }
   border: 2px solid #5b8cff; border-radius: 6px; background: rgba(255, 255, 255, .95); color: #111; font: inherit; font-size: 16px;
 }
 .signature-dialog { width: min(560px, calc(100vw - 24px)); }
+.font-dialog { width: min(560px, calc(100vw - 24px)); }
+.font-dialog .font-pick-row { justify-content: flex-start; }
+.font-dialog .small { font-size: 12px; }
+.font-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.font-list li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; }
+.font-list li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .signature-dialog form { display: grid; gap: 12px; }
 .sig-tabs { justify-self: start; }
 .signature-pad { width: 100%; height: auto; aspect-ratio: 3 / 1; border: 2px dashed var(--border); border-radius: 12px; background: #fff; touch-action: none; cursor: crosshair; }
@@ -984,6 +990,13 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
           <option value="xlarge">特大</option>
         </select>
       </label>
+      <label class="annot-size">フォント
+        <select id="annotator-font">
+          <option value="gothic">ゴシック</option>
+          <option value="mincho">明朝</option>
+          <option value="__add">＋ フォントを読み込む…</option>
+        </select>
+      </label>
       <label class="annot-size">マーカー
         <select id="annotator-marker">
           <option value="">なし</option>
@@ -1293,6 +1306,29 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
   <button type="button" role="menuitem" data-menu="duplicate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>複製</button>
   <button type="button" role="menuitem" data-menu="heading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span id="card-menu-heading">しおり作成</span></button>
 </div>
+
+<dialog id="font-dialog" class="tool-dialog font-dialog" aria-labelledby="font-title">
+  <form id="font-form" novalidate>
+    <h2 id="font-title">フォントを読み込む</h2>
+    <p class="meta">パソコンにあるフォントのファイル（.ttf・.otf・.ttc）を選んでください。Windows は「C:\Windows\Fonts」、Mac は「Font Book」でフォントを選び「Finder に表示」で場所が分かります。読み込んだフォントは、この端末の中だけに覚えます。</p>
+    <div class="actions row font-pick-row">
+      <button type="button" class="btn" data-action="font-pick">ファイルを選ぶ</button>
+      <input type="file" id="font-file" accept=".ttf,.otf,.ttc,.otc,font/ttf,font/otf,font/collection" hidden>
+    </div>
+    <div id="font-choices" class="choices" hidden></div>
+    <p class="meta" id="font-note" hidden></p>
+    <p class="form-error" id="font-error" role="alert"></p>
+    <div id="font-saved" hidden>
+      <p class="meta">読み込んだフォント</p>
+      <ul class="font-list" id="font-list"></ul>
+    </div>
+    <p class="meta small">フォントの使い方の決まり（ライセンス）は、フォントを作った会社の案内で確かめてください。PDFへの埋め込みが禁じられたフォントは使えません。</p>
+    <div class="actions row">
+      <button type="button" class="btn subtle" data-action="font-cancel">閉じる</button>
+      <button type="submit" class="btn primary" id="font-submit" disabled>読み込む</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="properties-dialog" class="tool-dialog" aria-labelledby="properties-title">
   <form id="properties-form" novalidate>

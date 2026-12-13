@@ -63,6 +63,14 @@ export const ANNOTATION_COLORS = Object.freeze({
   green: [0.2, 0.7, 0.3],
 });
 
+/**
+ * 文字のフォント。gothic（BIZ UDゴシック。初期値なので持たない）・mincho（BIZ UD明朝）・user:ID（利用者が読み込んだフォント）
+ */
+export const BUILTIN_FONTS = Object.freeze({ gothic: 'ゴシック', mincho: '明朝' });
+export const isFontKey = (key) => typeof key === 'string' && (Object.hasOwn(BUILTIN_FONTS, key) || /^user:[\w-]{1,64}$/.test(key));
+/** 注釈の文字のフォント（持っていなければゴシック） */
+export const fontKeyOf = (a) => a.font ?? 'gothic';
+
 /** 文字の箱のマーカー（文字の後ろに塗る色。うすく重ねる） */
 export const MARKER_COLORS = Object.freeze({
   yellow: [1, 0.86, 0.1],
@@ -95,13 +103,13 @@ const MARKER_PAD = 0.08;
  * 文字の注釈を行に分ける。箱の幅（width）があれば、その幅で折り返す。
  * @param {object} a 文字の注釈
  * @param {number} pageWidth 回転前のページの幅（a.size・a.width の基準）
- * @param {(text: string, size: number) => number} [measure]
+ * @param {(text: string, size: number, fontKey: string) => number} [measure]
  */
 export function textLines(a, pageWidth, measure) {
   const paragraphs = a.text.split(/\r\n|\r|\n/);
   if (!a.width || !measure) return paragraphs;
   const size = a.size * pageWidth;
-  return wrapLines(paragraphs, (t) => measure(t, size), a.width * pageWidth);
+  return wrapLines(paragraphs, (t) => measure(t, size, fontKeyOf(a)), a.width * pageWidth);
 }
 
 /**
@@ -145,6 +153,7 @@ export function wrapLines(paragraphs, measure, maxWidth) {
  *   width：箱の幅（ページの幅に対する割合）。この幅で折り返す
  *   marker：マーカーの色（MARKER_COLORS のキー）
  *   erase：{ x, y, w, h } 文字を直したときの、元の文字の範囲（消す）
+ *   font：フォント（BUILTIN_FONTS のキーか user:ID。ゴシックなら持たない）
  * rotation は、文字や画像をページ（回転前）に対して右に回す角度。回転したページに置くとき、画面で正しい向きに見えるようにする
  */
 export function normalizeAnnotation(a) {
@@ -183,6 +192,10 @@ export function normalizeAnnotation(a) {
       if (!MARKER_COLORS[a.marker]) throw new Error(`マーカーの色が不正です: ${a.marker}`);
       out.marker = a.marker;
     }
+    if (a.font != null && a.font !== 'gothic') {
+      if (!isFontKey(a.font)) throw new Error(`フォントが不正です: ${a.font}`);
+      out.font = a.font;
+    }
     if (a.erase != null) {
       const e = a.erase;
       out.erase = { x: num(e.x, 'erase.x'), y: num(e.y, 'erase.y'), w: num(e.w, 'erase.w'), h: num(e.h, 'erase.h') };
@@ -219,7 +232,7 @@ export function normalizeAnnotations(list) {
  * @param {number} frame.width ユーザーの回転をかける前のページの幅（ポイント）
  * @param {number} frame.height 同じく高さ
  * @param {number} frame.rotation ユーザーの回転（右回り）
- * @param {(text: string, size: number) => number} [frame.measure] 文字の幅（文字の箱を折り返すのに使う）
+ * @param {(text: string, size: number, fontKey: string) => number} [frame.measure] 文字の幅（文字の箱を折り返すのに使う）
  * @param {Array<{x: number, y: number, w: number, h: number}>} [frame.covers] 白で塗る範囲（消しゴムで消せる文字がなかった所）
  * @returns {object[]} marks.js の marksForPage と同じ形（text・rect）に加えて、
  *   ellipse（cx, cy, rx, ry, angle）、line（x1, y1, x2, y2）、image（x, y, width, height, angle, sourceId）
@@ -262,7 +275,7 @@ export function annotationItems(annotations, { width, height, rotation, measure,
               type: 'rect',
               x: p.x,
               y: p.y,
-              width: measure(line, size) + pad * 2,
+              width: measure(line, size, fontKeyOf(a)) + pad * 2,
               height: size * MARKER_HEIGHT,
               angle: textAngle,
               color: MARKER_COLORS[a.marker],
@@ -276,7 +289,7 @@ export function annotationItems(annotations, { width, height, rotation, measure,
           if (!line) return;
           const off = size * (0.88 + i * LINE_HEIGHT);
           const p = atPt(a.x * width + down[0] * off, a.y * height + down[1] * off);
-          items.push({ type: 'text', text: line, x: p.x, y: p.y, size, angle: textAngle, color, opacity: 1 });
+          items.push({ type: 'text', text: line, x: p.x, y: p.y, size, angle: textAngle, color, opacity: 1, font: fontKeyOf(a) });
         });
         break;
       }

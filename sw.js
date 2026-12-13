@@ -14,6 +14,13 @@ const SCOPE = new URL('./', self.location).href;
 // 部品を入れ替えたら、名前の数字を上げる
 const OCR_CACHE = `${CACHE_PREFIX}ocr-1`;
 const OCR_PATH = new URL('./vendor/tesseract/', self.location).href;
+// 明朝などの追加のフォントも同じく、初めて使ったときに入れる
+const FONT_CACHE = `${CACHE_PREFIX}fonts-1`;
+const FONT_PATH = new URL('./vendor/fonts-extra/', self.location).href;
+const LAZY = [
+  { path: OCR_PATH, cache: OCR_CACHE },
+  { path: FONT_PATH, cache: FONT_CACHE },
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -29,7 +36,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       for (const name of await caches.keys()) {
-        if (name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME && name !== OCR_CACHE) await caches.delete(name);
+        if (name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME && !LAZY.some((l) => l.cache === name)) await caches.delete(name);
       }
       await self.clients.claim();
     })(),
@@ -47,10 +54,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || !url.href.startsWith(SCOPE)) return;
 
-  if (url.href.startsWith(OCR_PATH)) {
+  const lazy = LAZY.find((l) => url.href.startsWith(l.path));
+  if (lazy) {
     event.respondWith(
       (async () => {
-        const cache = await caches.open(OCR_CACHE);
+        const cache = await caches.open(lazy.cache);
         const cached = await cache.match(url.href, { ignoreSearch: true });
         if (cached) return cached;
         const response = await fetch(request);

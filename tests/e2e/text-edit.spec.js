@@ -129,3 +129,44 @@ test('ふつうの画像を、そのままの見た目でページに置く', as
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="export"]:visible')]);
   expect((await readFile(await download.path())).length).toBeGreaterThan(5000);
 });
+
+test('文字のフォントを明朝や、読み込んだフォント（.ttc から1つ選ぶ）にする。埋め込み禁止のフォントは使えない', async ({ page }) => {
+  const box = await openEditor(page);
+  // 明朝で文字を置く
+  await page.selectOption('#annotator-font', 'mincho');
+  await page.click('[data-tool="text"]');
+  await page.mouse.click(box.x + box.width * 0.1, box.y + box.height * 0.5);
+  await page.keyboard.type('明朝の文字');
+  await page.keyboard.press('Control+Enter');
+  // 置いた文字は選ばれたままなので、外してから次のフォントを選ぶ（選んだ文字があれば、そのフォントが変わる）
+  await page.click('[data-tool="select"]');
+  await page.mouse.click(box.x + box.width * 0.9, box.y + box.height * 0.95);
+
+  // フォントを読み込む：埋め込み禁止のフォントは断る
+  await page.selectOption('#annotator-font', '__add');
+  const dialog = page.locator('#font-dialog');
+  await expect(dialog).toBeVisible();
+  await page.setInputFiles('#font-file', fixture('restricted.ttf'));
+  await expect(page.locator('#font-error')).toContainText('埋め込みが禁じられている');
+  await expect(page.locator('#font-submit')).toBeDisabled();
+  // まとめたファイルから、2つ目のフォントを選んで読み込む
+  await page.setInputFiles('#font-file', fixture('fonts-small.ttc'));
+  await expect(page.locator('#font-choices input')).toHaveCount(2);
+  await page.locator('#font-choices input').nth(1).check();
+  await page.click('#font-submit');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#annotator-font option:checked')).toHaveText('BIZ UDMincho');
+
+  await page.click('[data-tool="text"]');
+  await page.mouse.click(box.x + box.width * 0.1, box.y + box.height * 0.6);
+  await page.keyboard.type('日本語');
+  await page.keyboard.press('Control+Enter');
+  await page.click('[data-annot="apply"]');
+
+  const list = await annotations(page);
+  expect(list.map((a) => a.font)).toEqual(['mincho', expect.stringMatching(/^user:/)]);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="export"]:visible')]);
+  const texts = await readTexts(page, await readFile(await download.path()));
+  expect(texts).toContain('明朝の文字');
+  expect(texts).toContain('日本語');
+});

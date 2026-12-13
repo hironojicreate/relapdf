@@ -74,7 +74,7 @@ RelaPDFの中心となるデータ構造です。実装は `src/core/page-list.j
 
 | type | 項目 |
 |---|---|
-| `text` | `x, y`（文字の左上）, `text`（改行あり）, `size`（ページの幅に対する割合）, `color`, `rotation`。文字の箱として、`width`（箱の幅。ページの幅に対する割合。この幅で折り返す）, `marker`（`yellow` `green` `pink` `blue`）, `erase`（`{x, y, w, h}`。「文字を直す」で作ったとき、元の行の範囲。書き出すときに消す）を持てる |
+| `text` | `x, y`（文字の左上）, `text`（改行あり）, `size`（ページの幅に対する割合）, `color`, `rotation`。文字の箱として、`width`（箱の幅。ページの幅に対する割合。この幅で折り返す）, `marker`（`yellow` `green` `pink` `blue`）, `erase`（`{x, y, w, h}`。「文字を直す」で作ったとき、元の行の範囲。書き出すときに消す）, `font`（`mincho` か `user:ID`。ゴシックなら持たない）を持てる |
 | `image` | `x, y`（画像の左上）, `w, h`（どちらもページの幅に対する割合）, `sourceId`, `rotation` |
 | `rect` / `ellipse` / `highlight` | `x, y, w, h`, `color`（`highlight` はマーカー。半透明で塗る） |
 | `line` / `arrow` | `x1, y1, x2, y2`, `color` |

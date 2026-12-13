@@ -9,6 +9,7 @@ CDNは使わず、ここに置いたファイルだけを読み込みます（�
 | `fflate/` | [fflate](https://github.com/101arrowz/fflate) | 0.8.3 | MIT（`fflate/LICENSE`） | `esm/browser.js` → `fflate.mjs` |
 | `fontkit/` | [@pdf-lib/fontkit](https://github.com/Hopding/fontkit) | 1.1.1 | MIT（`fontkit/LICENSE`） | `dist/fontkit.umd.min.js` → `fontkit.mjs`（下記の変更あり） |
 | `fonts/` | [BIZ UDゴシック](https://github.com/googlefonts/morisawa-biz-ud-gothic)（Regular） | Google Fonts 版 | SIL OFL 1.1（`fonts/OFL.txt`） | `ofl/bizudgothic/BIZUDGothic-Regular.ttf`（下記の変更あり） |
+| `fonts-extra/` | [BIZ UD明朝](https://github.com/googlefonts/morisawa-biz-ud-mincho)（Regular） | Google Fonts 版 | SIL OFL 1.1（`fonts-extra/OFL.txt`） | `ofl/bizudmincho/BIZUDMincho-Regular.ttf`（BIZ UDゴシックと同じ加工） |
 | `qpdf/` | [qpdf](https://github.com/qpdf/qpdf) 12.2.0（[@neslinesli93/qpdf-wasm](https://github.com/neslinesli93/qpdf-wasm) 0.3.0 の WebAssembly 版） | 12.2.0 | Apache 2.0（`qpdf/LICENSE`）、包む部分は ISC（`qpdf/LICENSE-wrapper`） | `dist/qpdf.js` → `qpdf.mjs`、`dist/qpdf.wasm` |
 | `tesseract/` | [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0、[tesseract.js-core](https://github.com/naptha/tesseract.js-core) 7.0.0、日本語の学習データ（[@tesseract.js-data/jpn](https://github.com/naptha/tessdata) 1.0.0 の 4.0.0_best_int） | 7.0.0 | Apache 2.0（`tesseract/LICENSE`、`tesseract/core/LICENSE`）、学習データは MIT（元は tessdata_best・Apache 2.0） | `dist/tesseract.esm.min.js`、`dist/worker.min.js`、`tesseract-core-lstm.wasm.js`、`tesseract-core-simd-lstm.wasm.js`、`4.0.0_best_int/jpn.traineddata.gz` |
 | `pdfjs/` | [PDF.js](https://github.com/mozilla/pdf.js)（pdfjs-dist） | 6.4.299 | Apache 2.0（`pdfjs/LICENSE`） | `legacy/build/pdf.min.mjs`、`legacy/build/pdf.worker.min.mjs`、`cmaps/`、`standard_fonts/`、`iccs/`、`wasm/` |
@@ -36,6 +37,7 @@ CDNは使わず、ここに置いたファイルだけを読み込みます（�
     --output-file=BIZUDGothic-Regular.ttf
   ```
   - ヒンティング（画面の小さな文字をくっきり見せるための情報）、縦書き・文字の置き換えの情報を除いています。PDFに書き込む横書きの文字には使わないためです。
+- **BIZ UD明朝**（モリサワ、SIL Open Font License 1.1。予約フォント名の指定なし）も、同じ方法で加工しています（6.2MB → 4.7MB）。文字・画像の編集で「明朝」を選んだときだけ使うので、最初のキャッシュには入れず、初めて使ったときに Service Worker が別のキャッシュ（`relapdf-fonts-1`）に入れます。
 - WOFF2 にするともっと小さくなりますが、fontkit で使う文字だけを取り出せなかったため、TTF のままにしています。
 
 ## qpdf について（PDFのパスワードをかける・外すため）

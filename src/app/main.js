@@ -44,7 +44,9 @@ import { PAPER_MODES, QUALITY_PRESETS, displayPageSize } from '../core/layout.js
 import { createSourceStore, isQuotaError } from '../web/source-store.js';
 import { imageThumbnailUrl, loadImageFile, loadPictureFile, prepareImageForExport, recompressJpeg } from '../web/image.js';
 import { closePdf, pdfPageLinks, pdfPageSize, pdfPageTextLines, pdfPageTitleGuess, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
-import { loadMarkFont } from '../web/fonts.js';
+import { MissingFontError, fontFamily, forgetFont, loadFont } from '../web/fonts.js';
+import { listUserFonts } from '../web/user-fonts.js';
+import { createFontDialog } from './font-dialog.js';
 import { downloadBlob } from '../web/save.js';
 import { currentMode, saveMode } from '../web/mode.js';
 import { loadDocumentMode } from '../web/document-mode.js';
@@ -626,6 +628,21 @@ async function rasterizeRedactions(target, progress) {
   return { doc: next, images };
 }
 
+/**
+ * 文字に使うフォント。読み込んだフォントが端末に見つからなければ（消した・別の端末など）、ゴシックで書いて知らせる
+ */
+async function loadFontOrGothic(key = 'gothic') {
+  try {
+    return await loadFont(key);
+  } catch (error) {
+    if (!(error instanceof MissingFontError)) throw error;
+    toast('読み込んだフォントが見つからないため、その文字はゴシックで書きました');
+    return loadFont('gothic');
+  }
+}
+
+const fontDialog = createFontDialog({ onRemoved: (key) => forgetFont(key) });
+
 /** 最後に作ったPDFで、圧縮した画像の数と大きさ（お知らせに使う） */
 let lastCompression = null;
 
@@ -654,7 +671,7 @@ function exportOptions(onImage = () => {}, readyImages = new Map()) {
         filter: page.filter,
       });
     },
-    getFont: loadMarkFont,
+    getFont: loadFontOrGothic,
     getAnnotationImage: async (sourceId) => ({
       bytes: await store.bytes(sourceId),
       format: doc.sources[sourceId]?.mimeType === 'image/jpeg' ? 'jpeg' : 'png',
@@ -771,6 +788,9 @@ const annotator = createAnnotator({
   getImageUrl: assetUrl,
   pickImage: () => signatureDialog.open(),
   pickPicture,
+  listFonts: async () => (await listUserFonts()).map((font) => ({ key: `user:${font.id}`, name: font.name })),
+  addFont: () => fontDialog.open(),
+  fontFamily,
   confirmDiscard: () => confirmDiscard('編集'),
   // 注釈を変えたページだけが来る。まとめて1つの操作として保存する（「元に戻す」1回で戻せる）
   onApply: (changes) => {

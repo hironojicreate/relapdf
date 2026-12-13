@@ -11,7 +11,7 @@
 // （「キャンセル」なら、変えた内容があれば確かめてから、すべて捨てる）。
 // 「1つ戻す」（Ctrl/⌘+Z）で、そのページの直前の変更を取り消せる。
 
-import { ANNOTATION_COLORS, MARKER_COLORS, TEXT_SIZES, eraseRegions, inEraseRegion, textLines } from '../core/annotations.js';
+import { ANNOTATION_COLORS, BUILTIN_FONTS, MARKER_COLORS, TEXT_SIZES, eraseRegions, fontKeyOf, inEraseRegion, textLines } from '../core/annotations.js';
 import { newId } from '../core/page-list.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -20,7 +20,7 @@ const HIGHLIGHT_OPACITY = 0.35;
 const MIN_DRAG = 6; // これより短いなぞり方は、図形にしない（画面のピクセル）
 const STAGE_PADDING = 12;
 const LINE_HEIGHT = 1.3; // 文字の行の間隔（annotations.js と同じ）
-const FONT_FAMILY = '"RelaPDF Gothic", sans-serif'; // 書き出しと同じ BIZ UDゴシック（index.html の @font-face）
+const FONT_FAMILY = '"RelaPDF Gothic", sans-serif'; // 書き出しと同じ BIZ UDゴシック（index.html の @font-face）。ほかのフォントは読み込んでから使う
 const ERASE_PAD = 0.002; // 「文字を直す」で消す範囲を、行より少し広げる（ページの大きさに対する割合）
 
 const css = (rgb) => `rgb(${rgb.map((v) => Math.round(v * 255)).join(',')})`;
@@ -34,6 +34,9 @@ const css = (rgb) => `rgb(${rgb.map((v) => Math.round(v * 255)).join(',')})`;
  * @param {(sourceId: string) => Promise<string>} deps.getImageUrl 画像の注釈の表示用URL
  * @param {() => Promise<{sourceId: string, width: number, height: number} | null>} deps.pickImage 署名・印鑑の画像を選んでもらう
  * @param {() => Promise<{sourceId: string, width: number, height: number} | null>} [deps.pickPicture] ふつうの画像を選んでもらう
+ * @param {() => Promise<Array<{key: string, name: string}>>} [deps.listFonts] 読み込んだフォントの一覧
+ * @param {() => Promise<string | null>} [deps.addFont] フォントを読み込んでもらう（読み込んだフォントのキーを返す）
+ * @param {(key: string) => Promise<string>} [deps.fontFamily] 画面に文字を出すときの CSS のフォント名
  * @param {(changes: {pageId: string, annotations: object[]}[]) => void} deps.onApply 「完了」を押したとき（注釈を変えたページだけ）
  * @param {() => Promise<boolean>} [deps.confirmDiscard] 変えた内容を捨てて閉じてよいか、確かめる
  */
@@ -43,6 +46,9 @@ export function createAnnotator({
   getImageUrl,
   pickImage,
   pickPicture = async () => null,
+  listFonts = async () => [],
+  addFont = async () => null,
+  fontFamily = async () => FONT_FAMILY,
   onApply,
   confirmDiscard = async () => true,
 }) {
@@ -56,6 +62,7 @@ export function createAnnotator({
   const sizeSelect = $('#annotator-size');
   const customSize = sizeSelect.querySelector('[value="custom"]');
   const markerSelect = $('#annotator-marker');
+  const fontSelect = $('#annotator-font');
   const deleteButton = root.querySelector('[data-annot="delete"]');
   const undoButton = root.querySelector('[data-annot="undo"]');
   const nav = $('#annotator-nav');
@@ -83,12 +90,52 @@ export function createAnnotator({
   let covered = new Set(); // 消せるものがなく、白で隠す範囲（注釈のID）
   let backgroundTimer = 0;
   const measureContext = document.createElement('canvas').getContext('2d');
+  let fontKey = 'gothic'; // 新しく置く文字のフォント
+  const families = new Map([['gothic', FONT_FAMILY]]); // フォントのキー → CSS のフォント名（読み込み済み）
+  const loadingFamilies = new Set();
+
+  /** 画面で使う CSS のフォント名。まだ読み込んでいなければ読み込み始め、終わったら描き直す */
+  function familyOf(key = 'gothic') {
+    if (families.has(key)) return families.get(key);
+    if (!loadingFamilies.has(key)) {
+      loadingFamilies.add(key);
+      fontFamily(key)
+        .then((family) => families.set(key, family))
+        .catch(() => families.set(key, FONT_FAMILY))
+        .finally(() => {
+          loadingFamilies.delete(key);
+          draw();
+        });
+    }
+    return FONT_FAMILY;
+  }
+  /** 使うフォントを読み込んでおく */
+  const loadFamilies = (keys) =>
+    Promise.all(
+      [...new Set(keys)].filter((k) => !families.has(k)).map((k) => fontFamily(k).then((f) => families.set(k, f), () => families.set(k, FONT_FAMILY))),
+    );
 
   /** 文字の幅（回転前のページのピクセル）。書き出しと同じフォントで測る */
-  const measure = (text, size) => {
-    measureContext.font = `${size}px ${FONT_FAMILY}`;
+  const measure = (text, size, key = 'gothic') => {
+    measureContext.font = `${size}px ${familyOf(key)}`;
     return measureContext.measureText(text).width;
   };
+
+  /** フォントを選ぶ欄の選択肢（ゴシック・明朝・読み込んだフォント・「読み込む」） */
+  async function refreshFontOptions(extraKeys = []) {
+    const users = await listFonts().catch(() => []);
+    const options = [...Object.entries(BUILTIN_FONTS).map(([key, name]) => ({ key, name })), ...users];
+    for (const key of extraKeys) {
+      if (!options.some((o) => o.key === key)) options.push({ key, name: '見つからないフォント（ゴシックで書きます）' });
+    }
+    fontSelect.replaceChildren(
+      ...options.map(({ key, name }) => new Option(name, key)),
+      new Option('＋ フォントを読み込む…', '__add'),
+    );
+    const a = list.find((item) => item.id === selectedId);
+    fontSelect.value = a?.type === 'text' ? fontKeyOf(a) : fontKey;
+    if (!fontSelect.value) fontSelect.value = 'gothic';
+  }
   const eraseKey = (items) => JSON.stringify(eraseRegions({ annotations: items }));
 
   /**
@@ -135,6 +182,9 @@ export function createAnnotator({
     try {
       // 文字の幅を測るフォントを、先に読み込んでおく
       await document.fonts?.load(`16px ${FONT_FAMILY}`).catch(() => {});
+      const fontKeys = list.filter((a) => a.type === 'text').map(fontKeyOf);
+      await loadFamilies(fontKeys);
+      await refreshFontOptions(fontKeys.filter((k) => k.startsWith('user:')));
       shownEraseKey = eraseKey(list);
       const rendered = await renderPage(page, list);
       if (token !== opening) return;
@@ -422,7 +472,7 @@ export function createAnnotator({
                 el('rect', {
                   x: -pad,
                   y: size * (i * LINE_HEIGHT - 0.06),
-                  width: measure(line, size) + pad * 2,
+                  width: measure(line, size, fontKeyOf(a)) + pad * 2,
                   height: size * 1.16,
                   fill: css(MARKER_COLORS[a.marker]),
                   'fill-opacity': HIGHLIGHT_OPACITY,
@@ -431,6 +481,7 @@ export function createAnnotator({
             });
           }
           const text = el('text', { 'font-size': size, fill: c, class: 'ann-text' });
+          text.style.fontFamily = familyOf(fontKeyOf(a));
           lines.forEach((line, i) => {
             const span = el('tspan', { x: 0, y: size * (0.88 + i * LINE_HEIGHT) });
             span.textContent = line || ' ';
@@ -532,6 +583,7 @@ export function createAnnotator({
       customSize.hidden = Boolean(key);
       sizeSelect.value = key ?? 'custom';
       markerSelect.value = a.marker ?? '';
+      fontSelect.value = fontKeyOf(a);
     }
     draw();
   }
@@ -711,10 +763,11 @@ export function createAnnotator({
       color: 'black',
       rotation: 0, // 元の行と同じ向き（回転前のページに対して横書き）
       // 箱の幅：元の行の幅（同じ文字でも書体で幅が変わるので、新しい書体で測った幅と大きいほう）に少し余裕を足す
-      width: Math.min(2, Math.max(line.w, measure(line.text, size * W) / W) + size * 0.3),
+      width: Math.min(2, Math.max(line.w, measure(line.text, size * W, fontKey) / W) + size * 0.3),
       erase: { x: line.x - ERASE_PAD, y: line.y - ERASE_PAD, w: line.w + ERASE_PAD * 2, h: line.h + ERASE_PAD * 2 },
     };
     if (markerSelect.value) a.marker = markerSelect.value;
+    if (fontKey !== 'gothic') a.font = fontKey;
     list.push(a);
     select(a.id);
     startText(a.id, a.x, a.y, { before, created: true });
@@ -737,6 +790,7 @@ export function createAnnotator({
       left: `${Math.min(screen.x - stageRect.left, stageRect.width - 180)}px`,
       top: `${Math.min(screen.y - stageRect.top, stageRect.height - 60)}px`,
       color: css(ANNOTATION_COLORS[a?.color ?? color]),
+      fontFamily: familyOf(a ? fontKeyOf(a) : fontKey),
     });
     textBox.focus();
     if (created) textBox.select();
@@ -761,6 +815,7 @@ export function createAnnotator({
       const size = sizeSelect.value === 'custom' ? TEXT_SIZES.medium : TEXT_SIZES[sizeSelect.value];
       const a = { id: newId('ann'), type: 'text', x, y, text: value, size, color, rotation: uprightRotation() };
       if (markerSelect.value) a.marker = markerSelect.value;
+      if (fontKey !== 'gothic') a.font = fontKey;
       list.push(a);
       selectedId = a.id;
       setTool('select');
@@ -853,6 +908,28 @@ export function createAnnotator({
       record(() => (a.size = TEXT_SIZES[sizeSelect.value]));
       draw();
     }
+  });
+  fontSelect.addEventListener('change', async () => {
+    const a = list.find((item) => item.id === selectedId);
+    let key = fontSelect.value;
+    if (key === '__add') {
+      key = await addFont();
+      await refreshFontOptions();
+      if (!key) {
+        fontSelect.value = a?.type === 'text' ? fontKeyOf(a) : fontKey;
+        return;
+      }
+      fontSelect.value = key;
+    }
+    fontKey = key;
+    await loadFamilies([key]);
+    if (a?.type === 'text') {
+      record(() => {
+        if (key === 'gothic') delete a.font;
+        else a.font = key;
+      });
+    }
+    draw();
   });
   markerSelect.addEventListener('change', () => {
     const a = list.find((item) => item.id === selectedId);
