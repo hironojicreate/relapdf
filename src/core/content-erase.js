@@ -748,6 +748,8 @@ function pageContentBytes(page) {
 
 function streamBytes(stream) {
   if (stream instanceof PDFRawStream) return decodePDFRawStream(stream).decode();
+  // pdf-lib がこのPDFの中で作った中身（まだ圧縮前のものを取り出す）
+  if (typeof stream.getUnencodedContents === 'function') return stream.getUnencodedContents();
   if (typeof stream.getContents === 'function') return stream.getContents();
   return new Uint8Array();
 }

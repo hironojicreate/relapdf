@@ -1,5 +1,8 @@
-// 注釈（文字・四角・丸・線・矢印・マーカー・画像）（Core層）
+// 注釈（文字・四角・丸・線・矢印・マーカー・画像・消しゴム）（Core層）
 //
+// 「文字・画像の編集」の画面で置くものを、ページごとに持つ（page.annotations）。
+// 消しゴム（erase）と、文字を直したときの文字の箱（text の erase）は、元からある文字・画像を、
+// 書き出すときにPDFの中身から本当に消す範囲（content-erase.js）。
 // ページごとに、ページの上に置く図形や文字を持つ（page.annotations）。署名・印鑑の画像も「画像の注釈」として置く。
 // 位置は「ユーザーの回転をかける前」のページに対する0〜1の割合（左上が原点）で持つ。
 // こうしておくと、あとからページを回転しても、注釈がページの中身と一緒に回る（4点補正の四隅と同じ考え方）。
@@ -23,7 +26,25 @@ function toDisplayPoint({ x, y }, rotation) {
   }
 }
 
-export const ANNOTATION_TYPES = Object.freeze(['text', 'rect', 'ellipse', 'line', 'arrow', 'highlight', 'image', 'redact']);
+export const ANNOTATION_TYPES = Object.freeze(['text', 'rect', 'ellipse', 'line', 'arrow', 'highlight', 'image', 'redact', 'erase']);
+
+/**
+ * 消す範囲の一覧（消しゴムと、文字を直した文字の箱の、元の文字の範囲）。
+ * @returns {Array<{id: string, x: number, y: number, w: number, h: number}>}
+ */
+export function eraseRegions(page) {
+  const out = [];
+  for (const a of page.annotations ?? []) {
+    if (a.type === 'erase') out.push({ id: a.id, x: a.x, y: a.y, w: a.w, h: a.h });
+    else if (a.type === 'text' && a.erase) out.push({ id: a.id, ...a.erase });
+  }
+  return out;
+}
+
+/** 点（0〜1の割合）が、消す範囲のどれかに入っているか */
+export function inEraseRegion(regions, x, y) {
+  return regions.some((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+}
 
 /**
  * 墨消し（redact）のあるページか。
@@ -42,6 +63,14 @@ export const ANNOTATION_COLORS = Object.freeze({
   green: [0.2, 0.7, 0.3],
 });
 
+/** 文字の箱のマーカー（文字の後ろに塗る色。うすく重ねる） */
+export const MARKER_COLORS = Object.freeze({
+  yellow: [1, 0.86, 0.1],
+  green: [0.35, 0.85, 0.35],
+  pink: [1, 0.45, 0.7],
+  blue: [0.3, 0.7, 1],
+});
+
 /**
  * 文字の大きさの選択肢（ページの幅に対する割合）。A4の縦なら、小 約11pt・中 約15pt・大 約21pt・特大 約30pt。
  * 割合で持つのは、補正画面などの縮小した絵の上でも、書き出したPDFと同じ見た目にするため。
@@ -54,6 +83,55 @@ const LINE_HEIGHT = 1.3;
 
 /** 文字や画像を右に回したときの「下」の向き（回転前のページの座標で。左上が原点） */
 const DOWN = Object.freeze({ 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] });
+/** 同じく「右」（文字の進む向き） */
+const RIGHT = Object.freeze({ 0: [1, 0], 90: [0, 1], 180: [-1, 0], 270: [0, -1] });
+
+// マーカーの位置（文字の大きさに対する割合）：行の上から MARKER_BOTTOM 下が、塗る範囲の下の端
+const MARKER_BOTTOM = 1.1;
+const MARKER_HEIGHT = 1.16;
+const MARKER_PAD = 0.08;
+
+/**
+ * 文字の注釈を行に分ける。箱の幅（width）があれば、その幅で折り返す。
+ * @param {object} a 文字の注釈
+ * @param {number} pageWidth 回転前のページの幅（a.size・a.width の基準）
+ * @param {(text: string, size: number) => number} [measure]
+ */
+export function textLines(a, pageWidth, measure) {
+  const paragraphs = a.text.split(/\r\n|\r|\n/);
+  if (!a.width || !measure) return paragraphs;
+  const size = a.size * pageWidth;
+  return wrapLines(paragraphs, (t) => measure(t, size), a.width * pageWidth);
+}
+
+/**
+ * 段落を、幅に収まるように折り返す。日本語は1文字ずつ、英語の単語はなるべく途中で切らない。
+ * @param {string[]} paragraphs
+ * @param {(text: string) => number} measure
+ */
+export function wrapLines(paragraphs, measure, maxWidth) {
+  const lines = [];
+  for (const paragraph of paragraphs) {
+    let line = '';
+    for (const char of paragraph) {
+      if (line && measure(line + char) > maxWidth) {
+        // 英数字の単語の途中なら、その単語の前の空白で折り返す
+        const space = /[A-Za-z0-9]/.test(char) ? line.lastIndexOf(' ') : -1;
+        if (space > 0 && /^[\x21-\x7e]+$/.test(line.slice(space + 1))) {
+          lines.push(line.slice(0, space).replace(/ +$/, ''));
+          line = line.slice(space + 1);
+        } else {
+          lines.push(line.replace(/ +$/, ''));
+          line = '';
+          if (char === ' ') continue; // 行の始めに空白を置かない
+        }
+      }
+      line += char;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
 
 /**
  * 注釈の形を確かめ、整えた新しい注釈を返す。おかしな値はエラーにする。
@@ -62,6 +140,11 @@ const DOWN = Object.freeze({ 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] }
  * - rect / ellipse / highlight：x, y, w, h（左上と大きさ）, color
  * - line / arrow：x1, y1, x2, y2, color
  * - redact：x, y, w, h（墨消し。黒く塗りつぶす。色は持たない）
+ * - erase：x, y, w, h（消しゴム。元からある文字・画像を消す。色は持たない）
+ * - text には、文字の箱として次のものを足せる（なくてもよい）
+ *   width：箱の幅（ページの幅に対する割合）。この幅で折り返す
+ *   marker：マーカーの色（MARKER_COLORS のキー）
+ *   erase：{ x, y, w, h } 文字を直したときの、元の文字の範囲（消す）
  * rotation は、文字や画像をページ（回転前）に対して右に回す角度。回転したページに置くとき、画面で正しい向きに見えるようにする
  */
 export function normalizeAnnotation(a) {
@@ -73,7 +156,7 @@ export function normalizeAnnotation(a) {
     return v;
   };
   const out = { id: a.id, type: a.type };
-  if (a.type !== 'image' && a.type !== 'redact') {
+  if (a.type !== 'image' && a.type !== 'redact' && a.type !== 'erase') {
     if (!ANNOTATION_COLORS[a.color]) throw new Error(`注釈の色が不正です: ${a.color}`);
     out.color = a.color;
   }
@@ -92,6 +175,19 @@ export function normalizeAnnotation(a) {
     out.text = String(a.text ?? '');
     if (!(a.size > 0 && a.size <= 0.5)) throw new Error(`文字の大きさが不正です: ${a.size}`);
     out.size = a.size;
+    if (a.width != null) {
+      if (!(typeof a.width === 'number' && a.width > 0 && a.width <= 2)) throw new Error(`文字の箱の幅が不正です: ${a.width}`);
+      out.width = a.width;
+    }
+    if (a.marker != null) {
+      if (!MARKER_COLORS[a.marker]) throw new Error(`マーカーの色が不正です: ${a.marker}`);
+      out.marker = a.marker;
+    }
+    if (a.erase != null) {
+      const e = a.erase;
+      out.erase = { x: num(e.x, 'erase.x'), y: num(e.y, 'erase.y'), w: num(e.w, 'erase.w'), h: num(e.h, 'erase.h') };
+      if (!(out.erase.w > 0 && out.erase.h > 0)) throw new Error('消す範囲の大きさが不正です');
+    }
     return out;
   }
   out.w = num(a.w, 'w');
@@ -123,11 +219,12 @@ export function normalizeAnnotations(list) {
  * @param {number} frame.width ユーザーの回転をかける前のページの幅（ポイント）
  * @param {number} frame.height 同じく高さ
  * @param {number} frame.rotation ユーザーの回転（右回り）
- * @param {(text: string, size: number) => number} frame.measure 文字の幅
+ * @param {(text: string, size: number) => number} [frame.measure] 文字の幅（文字の箱を折り返すのに使う）
+ * @param {Array<{x: number, y: number, w: number, h: number}>} [frame.covers] 白で塗る範囲（消しゴムで消せる文字がなかった所）
  * @returns {object[]} marks.js の marksForPage と同じ形（text・rect）に加えて、
  *   ellipse（cx, cy, rx, ry, angle）、line（x1, y1, x2, y2）、image（x, y, width, height, angle, sourceId）
  */
-export function annotationItems(annotations, { width, height, rotation }) {
+export function annotationItems(annotations, { width, height, rotation, measure, covers = [] }) {
   const sideways = rotation === 90 || rotation === 270;
   const view = { width: sideways ? height : width, height: sideways ? width : height };
   // 回転前の0〜1の座標 → 画面で見たときのポイント（左下が原点）
@@ -139,15 +236,43 @@ export function annotationItems(annotations, { width, height, rotation }) {
   // 回転前のページのポイント（左上が原点）→ 画面で見たときのポイント
   const atPt = (u, v) => at(u / width, v / height);
   const items = [];
+  // 白で塗る範囲は、ほかの注釈より先に描く（直した文字が、その上に乗るように）
+  for (const c of covers) {
+    const p = at(c.x, c.y + c.h);
+    items.push({ type: 'rect', x: p.x, y: p.y, width: c.w * width, height: c.h * height, angle, color: [1, 1, 1], fill: true, borderWidth: 0, opacity: 1 });
+  }
   for (const a of annotations) {
-    const color = a.type === 'image' ? null : ANNOTATION_COLORS[a.color];
+    const color = a.type === 'image' || a.type === 'erase' ? null : ANNOTATION_COLORS[a.color];
     switch (a.type) {
       case 'text': {
         // 1行ずつ、左上から「下」（文字の向きでの下）へ。行の始まり（左下）の位置を求める
         const size = a.size * width;
         const down = DOWN[a.rotation ?? 0];
+        const right = RIGHT[a.rotation ?? 0];
         const textAngle = (360 - ((rotation + (a.rotation ?? 0)) % 360)) % 360;
-        a.text.split(/\r\n|\r|\n/).forEach((line, i) => {
+        const lines = textLines(a, width, measure);
+        // マーカー：1行ずつ、文字の後ろに塗る（行の左下の角が、描くときの起点）
+        if (a.marker && measure) {
+          lines.forEach((line, i) => {
+            if (!line.trim()) return;
+            const bottom = size * (i * LINE_HEIGHT + MARKER_BOTTOM);
+            const pad = size * MARKER_PAD;
+            const p = atPt(a.x * width + down[0] * bottom - right[0] * pad, a.y * height + down[1] * bottom - right[1] * pad);
+            items.push({
+              type: 'rect',
+              x: p.x,
+              y: p.y,
+              width: measure(line, size) + pad * 2,
+              height: size * MARKER_HEIGHT,
+              angle: textAngle,
+              color: MARKER_COLORS[a.marker],
+              fill: true,
+              borderWidth: 0,
+              opacity: HIGHLIGHT_OPACITY,
+            });
+          });
+        }
+        lines.forEach((line, i) => {
           if (!line) return;
           const off = size * (0.88 + i * LINE_HEIGHT);
           const p = atPt(a.x * width + down[0] * off, a.y * height + down[1] * off);
@@ -155,6 +280,8 @@ export function annotationItems(annotations, { width, height, rotation }) {
         });
         break;
       }
+      case 'erase':
+        break;
       case 'image': {
         // 画像の左下の角（画像の向きで）が、描くときの起点になる
         const w = a.w * width;

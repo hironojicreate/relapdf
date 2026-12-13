@@ -23,7 +23,8 @@ import { imagePageLayout } from './layout.js';
 import { hasMarks, marksForPage, normalizeMarks, toPageSpace } from './marks.js';
 import { compressImages } from './compress.js';
 import { fillAndFlatten, readFormFields } from './forms.js';
-import { annotationItems } from './annotations.js';
+import { annotationItems, eraseRegions, inEraseRegion } from './annotations.js';
+import { eraseOnPage, viewRectToPageRect } from './content-erase.js';
 import { cropToPageBox, hasLayout, normalizeLayout, planSheets } from './imposition.js';
 import { normalizeRotation } from './page-list.js';
 import { countLinks, finishLinks, addLink, prepareLinks, readLinks, readOutline, writeOutline } from './pdf-outline.js';
@@ -184,8 +185,28 @@ export async function exportPdf(doc, options) {
     return fonts.get(pdf);
   };
 
+  // 消しゴム・文字を直した所：元からある文字・画像を、PDFの中身から消す。
+  // 消せるものがなかった範囲（写真のページ・スキャンした書類など、文字が絵になっている所）は、白で塗って隠す
+  const covers = new Map(); // page.id → 白で塗る範囲
+  for (const { pdfPage, page, baseRotation } of built) {
+    const regions = eraseRegions(page);
+    if (regions.length === 0) continue;
+    const box = pdfPage.getCropBox();
+    const list = [];
+    for (const r of regions) {
+      let removed = 0;
+      if (page.content.type === 'pdf') {
+        const result = eraseOnPage(pdfPage, [viewRectToPageRect(r, box, baseRotation)]);
+        removed = result.removedGlyphs + result.removedImages;
+      }
+      if (removed === 0) list.push(r);
+      options.onErase?.({ pageId: page.id, id: r.id, removed });
+    }
+    covers.set(page.id, list);
+  }
+
   const annotated = built.filter(({ page }) => page.annotations?.length);
-  if (annotated.length > 0) await drawAnnotations(out, annotated, { loadFont: () => fontFor(out), getAnnotationImage });
+  if (annotated.length > 0) await drawAnnotations(out, annotated, { loadFont: () => fontFor(out), getAnnotationImage, covers });
 
   // 文字認識（OCR）の結果を、見えない文字として重ねる（文字を検索・コピーできるようにする）
   // 写真のページは、読み取ったときと用紙の設定が違うと位置が合わないので、重ねない
@@ -461,7 +482,7 @@ async function impose(out, layout, doc, meta) {
 }
 
 /** 注釈（文字・図形・署名や印鑑の画像）を描く */
-async function drawAnnotations(out, annotated, { loadFont, getAnnotationImage }) {
+async function drawAnnotations(out, annotated, { loadFont, getAnnotationImage, covers }) {
   const needsFont = annotated.some(({ page }) => page.annotations.some((a) => a.type === 'text' && a.text.trim()));
   const font = needsFont ? await loadFont() : null;
   const images = new Map(); // sourceId → 埋め込んだ画像（同じ画像は1回だけ埋め込む）
@@ -475,7 +496,13 @@ async function drawAnnotations(out, annotated, { loadFont, getAnnotationImage })
     // 注釈の座標の基準：PDFにもともと付いている回転をかけたページ（ユーザーの回転をかける前）
     const box = pdfPage.getCropBox();
     const sideways = baseRotation === 90 || baseRotation === 270;
-    const frame = { width: sideways ? box.height : box.width, height: sideways ? box.width : box.height, rotation: page.rotation };
+    const frame = {
+      width: sideways ? box.height : box.width,
+      height: sideways ? box.width : box.height,
+      rotation: page.rotation,
+      measure: font ? (text, size) => font.widthOfTextAtSize(text, size) : null,
+      covers: covers.get(page.id) ?? [],
+    };
     drawItems(pdfPage, annotationItems(page.annotations, frame), { font, images });
   }
 }
@@ -486,8 +513,12 @@ async function drawOcrText(recognized, font) {
     const box = pdfPage.getCropBox();
     const sideways = baseRotation === 90 || baseRotation === 270;
     const frame = { width: sideways ? box.height : box.width, height: sideways ? box.width : box.height, rotation: page.rotation };
+    // 消しゴムで消した所の文字は重ねない
+    const regions = eraseRegions(page);
+    const lines = page.ocr.lines.filter((line) => !inEraseRegion(regions, line.x + line.w / 2, line.y + line.h / 2));
+    if (lines.length === 0) continue;
     // 1行ずつ、行の高さを文字の大きさにした「文字の注釈」として位置を求める
-    const texts = page.ocr.lines.map((line, i) => ({
+    const texts = lines.map((line, i) => ({
       id: `ocr${i}`,
       type: 'text',
       x: line.x,
@@ -500,7 +531,7 @@ async function drawOcrText(recognized, font) {
     items.forEach((item, i) => {
       // 文字の幅を、読み取った行の幅にそろえる（検索で見つけた文字の位置が、絵の文字と合うように）
       const width = font.widthOfTextAtSize(item.text, item.size);
-      const target = page.ocr.lines[i].w * frame.width;
+      const target = lines[i].w * frame.width;
       item.squeeze = width > 0 ? (target / width) * 100 : 100;
       item.invisible = true;
     });
