@@ -1,6 +1,9 @@
-// 注釈・署名の画面（UI層）
+// 文字・画像の編集の画面（UI層）
 //
-// ページを大きく表示し、その上に文字・四角・丸・線・矢印・マーカー・署名や印鑑の画像を置く。
+// ページを大きく表示し、その上に文字・四角・丸・線・矢印・マーカー・署名や印鑑の画像・ふつうの画像を置く。
+// 「文字を直す」：元からある文字の行を押すと、その行の文字が入った文字の箱を作る。元の行は、書き出すときにPDFの中身から消す。
+// 「消しゴム」：なぞった範囲の、元からある文字・画像を消す。
+// 消したあとの見た目は、実際に1ページだけPDFにして描いた絵を、ページの絵として見せる。
 // 注釈は「ユーザーの回転をかける前」のページの座標で持つ（annotations.js）。
 // 画面では、回転前のページの座標（ピクセル）で描いたものを、SVG の transform でページと同じ向きに回して見せる。
 // こうすると、指の位置を回転前の座標に戻すのも getScreenCTM の逆変換だけで済む。
@@ -8,7 +11,7 @@
 // （「キャンセル」なら、変えた内容があれば確かめてから、すべて捨てる）。
 // 「1つ戻す」（Ctrl/⌘+Z）で、そのページの直前の変更を取り消せる。
 
-import { ANNOTATION_COLORS, TEXT_SIZES } from '../core/annotations.js';
+import { ANNOTATION_COLORS, MARKER_COLORS, TEXT_SIZES, eraseRegions, inEraseRegion, textLines } from '../core/annotations.js';
 import { newId } from '../core/page-list.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -16,18 +19,33 @@ const LINE_WIDTH = 2 / 595; // 線の太さ（ページの幅に対する割合�
 const HIGHLIGHT_OPACITY = 0.35;
 const MIN_DRAG = 6; // これより短いなぞり方は、図形にしない（画面のピクセル）
 const STAGE_PADDING = 12;
+const LINE_HEIGHT = 1.3; // 文字の行の間隔（annotations.js と同じ）
+const FONT_FAMILY = '"RelaPDF Gothic", sans-serif'; // 書き出しと同じ BIZ UDゴシック（index.html の @font-face）
+const ERASE_PAD = 0.002; // 「文字を直す」で消す範囲を、行より少し広げる（ページの大きさに対する割合）
 
 const css = (rgb) => `rgb(${rgb.map((v) => Math.round(v * 255)).join(',')})`;
 
 /**
  * @param {object} deps
- * @param {(page: object) => Promise<Blob>} deps.renderPage ページの絵（ユーザーの回転をかけた向き）
+ * @param {(page: object, annotations: object[]) => Promise<Blob | {blob: Blob, covered: string[]}>} deps.renderPage
+ *   ページの絵（ユーザーの回転をかけた向き）。消す範囲があれば、消したあとの絵。covered は、消せるものがなく白で隠す範囲
+ * @param {(page: object) => Promise<Array<{text: string, x: number, y: number, w: number, h: number, baseline: number, size: number}>>} [deps.getTextLines]
+ *   ページの文字の行（「文字を直す」で使う）
  * @param {(sourceId: string) => Promise<string>} deps.getImageUrl 画像の注釈の表示用URL
  * @param {() => Promise<{sourceId: string, width: number, height: number} | null>} deps.pickImage 署名・印鑑の画像を選んでもらう
+ * @param {() => Promise<{sourceId: string, width: number, height: number} | null>} [deps.pickPicture] ふつうの画像を選んでもらう
  * @param {(changes: {pageId: string, annotations: object[]}[]) => void} deps.onApply 「完了」を押したとき（注釈を変えたページだけ）
  * @param {() => Promise<boolean>} [deps.confirmDiscard] 変えた内容を捨てて閉じてよいか、確かめる
  */
-export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, confirmDiscard = async () => true }) {
+export function createAnnotator({
+  renderPage,
+  getTextLines = async () => [],
+  getImageUrl,
+  pickImage,
+  pickPicture = async () => null,
+  onApply,
+  confirmDiscard = async () => true,
+}) {
   const $ = (selector) => document.querySelector(selector);
   const root = $('#annotator');
   const stage = $('#annotator-stage');
@@ -36,6 +54,8 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
   const textBox = $('#annotator-text');
   const hint = $('#annotator-hint');
   const sizeSelect = $('#annotator-size');
+  const customSize = sizeSelect.querySelector('[value="custom"]');
+  const markerSelect = $('#annotator-marker');
   const deleteButton = root.querySelector('[data-annot="delete"]');
   const undoButton = root.querySelector('[data-annot="undo"]');
   const nav = $('#annotator-nav');
@@ -58,6 +78,18 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
   let pageUrl = null;
   const imageUrls = new Map();
   let opening = 0;
+  let textLinesOfPage = null; // 今のページの文字の行（「文字を直す」を選んだときに読む）
+  let shownEraseKey = '[]'; // 今のページの絵に反映した、消す範囲
+  let covered = new Set(); // 消せるものがなく、白で隠す範囲（注釈のID）
+  let backgroundTimer = 0;
+  const measureContext = document.createElement('canvas').getContext('2d');
+
+  /** 文字の幅（回転前のページのピクセル）。書き出しと同じフォントで測る */
+  const measure = (text, size) => {
+    measureContext.font = `${size}px ${FONT_FAMILY}`;
+    return measureContext.measureText(text).width;
+  };
+  const eraseKey = (items) => JSON.stringify(eraseRegions({ annotations: items }));
 
   /**
    * @param {object[]} allPages ページの一覧（前後のページに移れるように）
@@ -96,15 +128,19 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
     prevButton.disabled = i === 0;
     nextButton.disabled = i === pages.length - 1;
     undoButton.disabled = undoStack.length === 0;
+    textLinesOfPage = null;
+    clearTimeout(backgroundTimer);
     const token = ++opening;
     root.classList.add('loading');
     try {
-      const blob = await renderPage(page);
+      // 文字の幅を測るフォントを、先に読み込んでおく
+      await document.fonts?.load(`16px ${FONT_FAMILY}`).catch(() => {});
+      shownEraseKey = eraseKey(list);
+      const rendered = await renderPage(page, list);
       if (token !== opening) return;
-      if (pageUrl) URL.revokeObjectURL(pageUrl);
-      pageUrl = URL.createObjectURL(blob);
-      img.src = pageUrl;
-      await img.decode();
+      await showBackground(rendered);
+      if (token !== opening) return;
+      if (tool === 'edit') loadTextLines();
       for (const a of list) if (a.type === 'image') await loadImageUrl(a.sourceId);
       if (token !== opening) return;
       const view = { width: img.naturalWidth, height: img.naturalHeight };
@@ -121,8 +157,70 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
     }
   }
 
+  /** ページの絵を差し替える */
+  async function showBackground(rendered) {
+    const blob = rendered instanceof Blob ? rendered : rendered.blob;
+    covered = new Set(rendered instanceof Blob ? [] : rendered.covered ?? []);
+    const url = URL.createObjectURL(blob);
+    const loaded = new Image();
+    loaded.src = url;
+    await loaded.decode();
+    img.src = url;
+    await img.decode();
+    if (pageUrl) URL.revokeObjectURL(pageUrl);
+    pageUrl = url;
+  }
+
+  /** 消す範囲が変わったら、少し待ってから、消したあとの絵を作り直す */
+  function scheduleBackground() {
+    if (!page || !frame) return;
+    clearTimeout(backgroundTimer);
+    const key = eraseKey(list);
+    if (key === shownEraseKey) return;
+    backgroundTimer = setTimeout(async () => {
+      const token = opening;
+      const target = page;
+      shownEraseKey = key;
+      root.classList.add('refreshing');
+      try {
+        const rendered = await renderPage(target, structuredClone(list));
+        if (token !== opening || page !== target) return;
+        await showBackground(rendered);
+        const hidden = list.filter((a) => covered.has(a.id));
+        if (hidden.length) hint.textContent = '消せる文字や画像が見つからなかった所は、白で塗って隠します（スキャンした書類・写真など）';
+        draw();
+      } catch (error) {
+        console.error(error);
+      } finally {
+        if (token === opening) root.classList.remove('refreshing');
+      }
+    }, 250);
+  }
+
+  /** 「文字を直す」で押せる、ページの文字の行を読む */
+  async function loadTextLines() {
+    if (textLinesOfPage || !page) return;
+    const target = page;
+    try {
+      const lines = await getTextLines(target);
+      if (page !== target) return;
+      textLinesOfPage = lines;
+    } catch (error) {
+      console.error(error);
+      textLinesOfPage = [];
+    }
+    if (tool === 'edit') {
+      hint.textContent = textLinesOfPage.length
+        ? '直したい文字の行（青い枠）を押してください'
+        : 'このページには、直せる文字が見つかりませんでした。スキャンした書類などは「消しゴム」で消してから「文字」で書いてください';
+    }
+    draw();
+  }
+
   function close() {
     opening += 1;
+    clearTimeout(backgroundTimer);
+    textLinesOfPage = null;
     commitText();
     root.hidden = true;
     document.body.classList.remove('editor-open');
@@ -140,8 +238,11 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
 
   const isOpen = () => !root.hidden;
 
-  /** 保存するときの注釈（空の文字は外す） */
-  const cleaned = (items) => items.filter((a) => (a.type === 'text' ? a.text.trim() : true));
+  /** 保存するときの注釈（空の文字は外す。直した行を空にしたときは、元の行を消すだけにする） */
+  const cleaned = (items) =>
+    items
+      .map((a) => (a.type === 'text' && !a.text.trim() && a.erase ? { id: a.id, type: 'erase', ...a.erase } : a))
+      .filter((a) => (a.type === 'text' ? a.text.trim() : true));
 
   /** 注釈を変えたページ */
   function changedPages() {
@@ -178,6 +279,7 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
     if (JSON.stringify(list) === before) return;
     undoStack.push(before);
     undoButton.disabled = false;
+    scheduleBackground();
   }
 
   /** 1つ戻す（今のページの直前の変更を取り消す） */
@@ -189,6 +291,7 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
     list = JSON.parse(before);
     selectedId = null;
     draw();
+    scheduleBackground();
   }
 
   async function loadImageUrl(sourceId) {
@@ -242,10 +345,25 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
     const group = el('g', { id: 'annot-root', transform: rootTransform() });
     // ページ全体を覆う、指の位置を受け取るための透明な四角
     group.append(el('rect', { x: 0, y: 0, width: W, height: H, fill: 'transparent', class: 'annot-bg' }));
+    // 「文字を直す」：押せる文字の行（もう直した・消した行は出さない）
+    if (tool === 'edit' && textLinesOfPage) {
+      const regions = eraseRegions({ annotations: list });
+      textLinesOfPage.forEach((line, i) => {
+        if (inEraseRegion(regions, line.x + line.w / 2, line.y + line.h / 2)) return;
+        group.append(el('rect', { x: line.x * W, y: line.y * H, width: line.w * W, height: line.h * H, class: 'text-line', 'data-line': i, 'stroke-width': 1.5 / frame.scale }));
+      });
+    }
     for (const a of list) {
       const c = a.color ? css(ANNOTATION_COLORS[a.color]) : null;
       const g = el('g', { class: 'ann', 'data-id': a.id });
       switch (a.type) {
+        case 'erase': {
+          // 消しゴムの範囲（中身は、ページの絵から消えている）。白で隠す所は白く塗る
+          const box = { x: a.x * W, y: a.y * H, width: a.w * W, height: a.h * H };
+          if (covered.has(a.id)) g.append(el('rect', { ...box, fill: '#fff' }));
+          g.append(el('rect', { ...box, class: 'erase-area', 'stroke-width': 1.5 / frame.scale }));
+          break;
+        }
         case 'rect':
         case 'highlight':
         case 'redact':
@@ -281,12 +399,40 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
           break;
         }
         case 'text': {
+          // 直した行：元の行の範囲（ページの絵から消えている。白で隠す所は白く塗る）
+          if (a.erase && covered.has(a.id)) {
+            g.append(el('rect', { x: a.erase.x * W, y: a.erase.y * H, width: a.erase.w * W, height: a.erase.h * H, fill: '#fff' }));
+          }
+          if (a.erase && a.id === selectedId) {
+            g.append(el('rect', { x: a.erase.x * W, y: a.erase.y * H, width: a.erase.w * W, height: a.erase.h * H, class: 'erase-area', 'stroke-width': 1.5 / frame.scale }));
+          }
           // 文字の左上を原点にして、文字の向きに回す
           const inner = el('g', { transform: `translate(${a.x * W},${a.y * H}) rotate(${a.rotation ?? 0})`, class: 'ann-content' });
           const size = a.size * W;
+          const lines = textLines(a, W, measure);
+          if (a.width) {
+            // 文字の箱：箱全体で押せるようにする
+            inner.append(el('rect', { x: 0, y: 0, width: a.width * W, height: size * (lines.length - 1) * LINE_HEIGHT + size * 1.1, class: 'ann-hit text-box' }));
+          }
+          if (a.marker) {
+            lines.forEach((line, i) => {
+              if (!line.trim()) return;
+              const pad = size * 0.08;
+              inner.append(
+                el('rect', {
+                  x: -pad,
+                  y: size * (i * LINE_HEIGHT - 0.06),
+                  width: measure(line, size) + pad * 2,
+                  height: size * 1.16,
+                  fill: css(MARKER_COLORS[a.marker]),
+                  'fill-opacity': HIGHLIGHT_OPACITY,
+                }),
+              );
+            });
+          }
           const text = el('text', { 'font-size': size, fill: c, class: 'ann-text' });
-          a.text.split(/\r\n|\r|\n/).forEach((line, i) => {
-            const span = el('tspan', { x: 0, y: size * (0.88 + i * 1.3) });
+          lines.forEach((line, i) => {
+            const span = el('tspan', { x: 0, y: size * (0.88 + i * LINE_HEIGHT) });
             span.textContent = line || ' ';
             text.append(span);
           });
@@ -338,6 +484,8 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
       const box = node.getBBox();
       outline(box.x - 4, box.y - 4, box.width + 8, box.height + 8, node);
       if (a.type === 'image') handle(a.w * W, a.h * W, 'resize', node);
+      // 文字の箱の幅（右の辺の真ん中のつまみ）。動かすと、その幅で折り返す
+      if (a.type === 'text') handle(a.width ? a.width * W : box.x + box.width, box.y + box.height / 2, 'width', node);
     } else {
       outline(a.x * W, a.y * H, a.w * W, a.h * H);
       handle((a.x + a.w) * W, (a.y + a.h) * H, 'resize');
@@ -358,13 +506,21 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
     for (const button of root.querySelectorAll('[data-tool]')) button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
     hint.textContent =
       tool === 'select'
-        ? '注釈を押して選ぶと、動かしたり大きさを変えたりできます'
-        : tool === 'text'
-          ? '文字を置く場所を押してください'
-          : tool === 'redact'
-            ? '隠す部分をなぞってください。墨消ししたページは、作成するときに画像になり、下の文字も消えます'
-            : 'ページの上をなぞってください';
-    svg.style.cursor = tool === 'select' ? 'default' : 'crosshair';
+        ? '押して選ぶと、動かしたり大きさを変えたりできます'
+        : tool === 'edit'
+          ? textLinesOfPage
+            ? '直したい文字の行（青い枠）を押してください'
+            : '文字の行を読み取っています…'
+          : tool === 'text'
+            ? '文字を置く場所を押してください'
+            : tool === 'erase'
+              ? '消したい所をなぞってください。中にある文字や画像が、PDFから消えます'
+              : tool === 'redact'
+                ? '隠す部分をなぞってください。墨消ししたページは、作成するときに画像になり、下の文字も消えます'
+                : 'ページの上をなぞってください';
+    svg.style.cursor = tool === 'select' ? 'default' : tool === 'edit' ? 'text' : 'crosshair';
+    if (tool === 'edit') loadTextLines();
+    draw();
   }
 
   function select(id) {
@@ -373,7 +529,9 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
     if (a?.color && a.type !== 'highlight') setColor(a.color, false);
     if (a?.type === 'text') {
       const key = Object.entries(TEXT_SIZES).find(([, v]) => Math.abs(v - a.size) < 1e-6)?.[0];
-      if (key) sizeSelect.value = key;
+      customSize.hidden = Boolean(key);
+      sizeSelect.value = key ?? 'custom';
+      markerSelect.value = a.marker ?? '';
     }
     draw();
   }
@@ -426,9 +584,22 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
       startText(null, p.x / W, p.y / H);
       return;
     }
-    // 図形：なぞった範囲で作る
+    if (tool === 'edit') {
+      // もう置いた文字を押したら、それを書き直す
+      const item = event.target.closest('.ann');
+      const existing = item && list.find((x) => x.id === item.dataset.id);
+      if (existing?.type === 'text') {
+        select(existing.id);
+        startText(existing.id, existing.x, existing.y);
+        return;
+      }
+      const target = event.target.closest('.text-line');
+      if (target) editLine(textLinesOfPage[Number(target.dataset.line)]);
+      return;
+    }
+    // 図形・消しゴム：なぞった範囲で作る
     const a = { id: newId('ann'), type: tool };
-    if (tool !== 'redact') a.color = tool === 'highlight' ? 'yellow' : color;
+    if (tool !== 'redact' && tool !== 'erase') a.color = tool === 'highlight' ? 'yellow' : color;
     if (tool === 'line' || tool === 'arrow') Object.assign(a, { x1: p.x / W, y1: p.y / H, x2: p.x / W, y2: p.y / H });
     else Object.assign(a, { x: p.x / W, y: p.y / H, w: 0, h: 0 });
     list.push(a);
@@ -463,6 +634,10 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
       const n = drag.kind === 'p1' ? 1 : 2;
       a[`x${n}`] = clamp(p.x / W);
       a[`y${n}`] = clamp(p.y / H);
+    } else if (drag.kind === 'width') {
+      // 文字の箱の幅（文字の向きの座標で）
+      const local = toLocal(event, svg.querySelector(`.ann[data-id="${CSS.escape(a.id)}"] .ann-content`));
+      a.width = Math.min(2, Math.max(a.size * 1.5, local.x / W));
     } else if (drag.kind === 'resize') {
       if (a.type === 'image') {
         // 画像は、画像の向きの座標で大きさを決め、縦横の比率は変えない
@@ -513,11 +688,43 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
 
   // ---- 文字の入力 ----
 
+  /**
+   * 「文字を直す」：元の文字の行から、同じ場所・同じくらいの大きさの文字の箱を作り、すぐ書き直せるようにする。
+   * 元の行は、書き出すときに消す（erase）。
+   */
+  function editLine(line) {
+    if (!line || !frame) return;
+    commitText();
+    const { width: W, height: H } = frame.base;
+    // 文字認識（OCR）の行は、大きさと文字の並ぶ線が分からないので、行の高さから見積もる
+    const size = Math.min(0.5, Math.max(0.004, line.size ?? ((line.h * H) / W) * 0.8));
+    const baseline = line.baseline ?? line.y + line.h * 0.82;
+    const before = JSON.stringify(list);
+    const a = {
+      id: newId('ann'),
+      type: 'text',
+      // 書き出しでは、文字の上から 0.88 文字分の所に、文字の並ぶ線が来る
+      x: line.x,
+      y: (baseline * H - 0.88 * size * W) / H,
+      text: line.text,
+      size,
+      color: 'black',
+      rotation: 0, // 元の行と同じ向き（回転前のページに対して横書き）
+      // 箱の幅：元の行の幅（同じ文字でも書体で幅が変わるので、新しい書体で測った幅と大きいほう）に少し余裕を足す
+      width: Math.min(2, Math.max(line.w, measure(line.text, size * W) / W) + size * 0.3),
+      erase: { x: line.x - ERASE_PAD, y: line.y - ERASE_PAD, w: line.w + ERASE_PAD * 2, h: line.h + ERASE_PAD * 2 },
+    };
+    if (markerSelect.value) a.marker = markerSelect.value;
+    list.push(a);
+    select(a.id);
+    startText(a.id, a.x, a.y, { before, created: true });
+  }
+
   /** 文字の入力欄を、置く場所（画面）に出す */
-  function startText(id, x, y) {
+  function startText(id, x, y, { before = null, created = false } = {}) {
     commitText();
     const a = id ? list.find((item) => item.id === id) : null;
-    editing = { id, x, y };
+    editing = { id, x, y, before, created };
     const { width: W, height: H } = frame.base;
     const point = svg.createSVGPoint();
     point.x = x * W;
@@ -532,22 +739,28 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
       color: css(ANNOTATION_COLORS[a?.color ?? color]),
     });
     textBox.focus();
+    if (created) textBox.select();
   }
 
   /** 入力した文字を、注釈にする（空なら消す） */
   function commitText() {
     if (!editing) return;
     const { id, x, y } = editing;
+    const before = editing.before ?? JSON.stringify(list);
     editing = null;
-    const before = JSON.stringify(list);
     const value = textBox.value.replace(/\s+$/, '');
     textBox.hidden = true;
     if (id) {
-      const a = list.find((item) => item.id === id);
+      const index = list.findIndex((item) => item.id === id);
+      const a = list[index];
       if (a && value) a.text = value;
+      // 直した行を空にしたときは、元の行を消すだけにする
+      else if (a?.erase) list[index] = { id: a.id, type: 'erase', ...a.erase };
       else list = list.filter((item) => item.id !== id);
     } else if (value) {
-      const a = { id: newId('ann'), type: 'text', x, y, text: value, size: TEXT_SIZES[sizeSelect.value], color, rotation: uprightRotation() };
+      const size = sizeSelect.value === 'custom' ? TEXT_SIZES.medium : TEXT_SIZES[sizeSelect.value];
+      const a = { id: newId('ann'), type: 'text', x, y, text: value, size, color, rotation: uprightRotation() };
+      if (markerSelect.value) a.marker = markerSelect.value;
       list.push(a);
       selectedId = a.id;
       setTool('select');
@@ -559,6 +772,8 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
   textBox.addEventListener('keydown', (event) => {
     event.stopPropagation();
     if (event.key === 'Escape') {
+      // 「文字を直す」で作ったばかりの箱は、作る前に戻す
+      if (editing?.created) list = JSON.parse(editing.before);
       editing = null;
       textBox.hidden = true;
       draw();
@@ -570,9 +785,9 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
 
   // ---- 署名・印鑑の画像 ----
 
-  async function placeImage() {
+  async function placeImage(picker = pickImage) {
     commitText();
-    const picked = await pickImage();
+    const picked = await picker();
     if (!picked || !frame) return;
     await loadImageUrl(picked.sourceId);
     const { width: W, height: H } = frame.base;
@@ -628,11 +843,24 @@ export function createAnnotator({ renderPage, getImageUrl, pickImage, onApply, c
     else if (action === 'next' && index < pages.length - 1) show(index + 1);
     else if (action === 'delete') removeSelected();
     else if (action === 'image') placeImage();
+    else if (action === 'picture') placeImage(pickPicture);
   });
   sizeSelect.addEventListener('change', () => {
+    if (sizeSelect.value === 'custom') return;
+    customSize.hidden = true;
     const a = list.find((item) => item.id === selectedId);
     if (a?.type === 'text') {
       record(() => (a.size = TEXT_SIZES[sizeSelect.value]));
+      draw();
+    }
+  });
+  markerSelect.addEventListener('change', () => {
+    const a = list.find((item) => item.id === selectedId);
+    if (a?.type === 'text') {
+      record(() => {
+        if (markerSelect.value) a.marker = markerSelect.value;
+        else delete a.marker;
+      });
       draw();
     }
   });

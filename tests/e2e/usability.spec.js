@@ -117,7 +117,7 @@ test('注釈：「1つ戻す」で直前の変更を取り消し、前後のペ�
   await expect(page.locator('#annotator-svg .ann')).toHaveCount(1);
 
   await page.click('[data-annot="apply"]');
-  await expect(page.locator('#toast')).toContainText('2ページの注釈を保存しました');
+  await expect(page.locator('#toast')).toContainText('2ページの編集を保存しました');
   expect((await annotations(page, 0)).map((a) => a.type)).toEqual(['rect']);
   expect((await annotations(page, 1)).map((a) => a.type)).toEqual(['line']);
   expect(await annotations(page, 2)).toEqual([]);
@@ -159,7 +159,7 @@ test('注釈：キャンセル・Esc・「戻る」では、書いたものを�
 
   // キャンセル → 捨てて閉じる
   await page.click('[data-annot="cancel"]');
-  await expect(page.locator('#confirm-title')).toHaveText('注釈の変更を捨てますか？');
+  await expect(page.locator('#confirm-title')).toHaveText('編集の変更を捨てますか？');
   await page.click('#confirm-ok');
   await expect(page.locator('#annotator')).toBeHidden();
   expect(await annotations(page, 0)).toEqual([]);

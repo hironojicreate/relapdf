@@ -95,6 +95,33 @@ export async function loadImageFile(file) {
   }
 }
 
+const PICTURE_MAX_SIDE = 2000; // 編集の画面で置く画像の長辺の上限（ピクセル）
+
+/**
+ * ページに置く画像（「文字・画像の編集」の「画像」）を読み込む。長辺を上限までに縮小する。
+ * PNG は透明な部分を残すため PNG のまま、ほかは JPEG にする。
+ * @returns {Promise<{blob: Blob, width: number, height: number, mimeType: string}>}
+ */
+export async function loadPictureFile(file) {
+  const decoded = await decodeImage(file, file.name);
+  try {
+    const size = fitLongSide(decoded.width, decoded.height, PICTURE_MAX_SIDE);
+    if (file.type === 'image/png') {
+      const canvas = document.createElement('canvas');
+      canvas.width = size.width;
+      canvas.height = size.height;
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(decoded.source, 0, 0, size.width, size.height);
+      return { blob: await canvasToBlob(canvas, 'image/png'), ...size, mimeType: 'image/png' };
+    }
+    const blob = await encodeImage(decoded.source, size.width, size.height, { quality: 0.9 });
+    return { blob, ...size, mimeType: 'image/jpeg' };
+  } finally {
+    decoded.close();
+  }
+}
+
 /**
  * 4点補正をかけた canvas を作る（ImageData を使って、Core の warpPerspective で引き伸ばす）。
  * 縮小しすぎてギザギザにならないよう、先に元画像を出力に近い大きさまで縮めてから引き伸ばす。

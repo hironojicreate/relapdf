@@ -74,14 +74,16 @@ RelaPDFの中心となるデータ構造です。実装は `src/core/page-list.j
 
 | type | 項目 |
 |---|---|
-| `text` | `x, y`（文字の左上）, `text`（改行あり）, `size`（ページの幅に対する割合）, `color`, `rotation` |
+| `text` | `x, y`（文字の左上）, `text`（改行あり）, `size`（ページの幅に対する割合）, `color`, `rotation`。文字の箱として、`width`（箱の幅。ページの幅に対する割合。この幅で折り返す）, `marker`（`yellow` `green` `pink` `blue`）, `erase`（`{x, y, w, h}`。「文字を直す」で作ったとき、元の行の範囲。書き出すときに消す）を持てる |
 | `image` | `x, y`（画像の左上）, `w, h`（どちらもページの幅に対する割合）, `sourceId`, `rotation` |
 | `rect` / `ellipse` / `highlight` | `x, y, w, h`, `color`（`highlight` はマーカー。半透明で塗る） |
 | `line` / `arrow` | `x1, y1, x2, y2`, `color` |
+| `redact` | `x, y, w, h`（墨消し。ページを画像にする） |
+| `erase` | `x, y, w, h`（消しゴム。範囲の中の、元からある文字・画像をPDFの中身から消す。消せるものがなければ白で塗る） |
 
 - どれも `id` を持つ。`color` は `red` `blue` `black` `green` `yellow`
 - `rotation`：文字や画像を、回転前のページに対して右に回す角度。回転したページに置くとき、画面で見て正しい向き（横書き）になるよう、ページの回転と逆の角度にする
-- 画像の注釈が使う元データ（署名・印鑑）は、`kind: 'image'` で `asset: true` の Source として登録する。ページにはならない。`pruneSources` は、注釈で使っている画像を残す
+- 画像の注釈が使う元データ（署名・印鑑・ふつうの画像）は、`kind: 'image'` で `asset: true` の Source として登録する。ページにはならない。`pruneSources` は、注釈で使っている画像を残す
 
 ## フォーム入力（forms）
 

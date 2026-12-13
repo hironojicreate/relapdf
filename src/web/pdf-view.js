@@ -183,3 +183,69 @@ export async function pdfPageTitleGuess(sourceId, getBytes, pageIndex) {
     page.cleanup();
   }
 }
+
+/**
+ * ページの文字を行ごとに読む（「文字を直す」で、押せる行を出すため）。横書きの行だけ。
+ * 位置は、PDFにもともと付いている回転をかけた向きのページに対する0〜1の割合（左上が原点。注釈と同じ）。
+ * @returns {Promise<Array<{text: string, x: number, y: number, w: number, h: number, baseline: number, size: number}>>}
+ *   baseline は文字の並ぶ線の高さ（割合）、size は文字の大きさ（ページの幅に対する割合）
+ */
+export async function pdfPageTextLines(sourceId, getBytes, pageIndex) {
+  const pdf = await openPdf(sourceId, getBytes);
+  const page = await pdf.getPage(pageIndex + 1);
+  try {
+    const viewport = page.getViewport({ scale: 1, rotation: page.rotate });
+    const [va, vb, vc, vd, ve, vf] = viewport.transform;
+    const toView = (x, y) => ({ x: va * x + vc * y + ve, y: vb * x + vd * y + vf });
+    const items = [];
+    for (const item of (await page.getTextContent()).items) {
+      if (!item.str) continue;
+      const [a, b, c, d, e, f] = item.transform;
+      const size = Math.hypot(c, d);
+      const len = Math.hypot(a, b);
+      if (!(size > 0) || !(len > 0)) continue;
+      const start = toView(e, f);
+      const end = toView(e + (a / len) * item.width, f + (b / len) * item.width);
+      // 画面で見て、左から右へ横に並ぶ文字だけ（縦書き・斜めの文字は対象にしない）
+      if (end.x - start.x < -0.5 || Math.abs(end.y - start.y) > size * 0.2) continue;
+      items.push({ text: item.str, x0: start.x, x1: Math.max(end.x, start.x), baseline: start.y, size });
+    }
+    items.sort((p, q) => p.baseline - q.baseline || p.x0 - q.x0);
+    const lines = [];
+    for (const item of items) {
+      const line = lines.find(
+        (l) =>
+          Math.abs(l.baseline - item.baseline) < Math.max(l.size, item.size) * 0.35 &&
+          Math.abs(l.size - item.size) < Math.max(l.size, item.size) * 0.35 &&
+          item.x0 - l.x1 < Math.max(l.size, item.size) * 1.2 &&
+          item.x0 > l.x0 - l.size * 0.5,
+      );
+      if (line) {
+        const gap = item.x0 - line.x1;
+        if (gap > line.size * 0.25 && !/\s$/.test(line.text) && !/^\s/.test(item.text)) line.text += ' ';
+        line.text += item.text;
+        line.x1 = Math.max(line.x1, item.x1);
+        line.size = Math.max(line.size, item.size);
+      } else lines.push({ ...item });
+    }
+    const vw = viewport.width;
+    const vh = viewport.height;
+    return lines
+      .filter((l) => l.text.trim())
+      .map((l) => {
+        const top = l.baseline - l.size * 0.9;
+        const bottom = l.baseline + l.size * 0.22;
+        return {
+          text: l.text.replace(/\s+/g, ' ').trim(),
+          x: l.x0 / vw,
+          y: top / vh,
+          w: (l.x1 - l.x0) / vw,
+          h: (bottom - top) / vh,
+          baseline: l.baseline / vh,
+          size: l.size / vw,
+        };
+      });
+  } finally {
+    page.cleanup();
+  }
+}

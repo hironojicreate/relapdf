@@ -36,14 +36,14 @@ import {
 } from '../core/page-list.js';
 import { describeToc, headingBadge, normalizeToc } from '../core/outline.js';
 import { describeMarks, hasMarks } from '../core/marks.js';
-import { hasRedactions } from '../core/annotations.js';
+import { eraseRegions, hasRedactions } from '../core/annotations.js';
 import { COMPRESS_LEVELS } from '../core/compress.js';
 import { EncryptedPdfError, exportPdf, hasValidEncryption, inspectPdf } from '../core/pdf-export.js';
 import { defaultFileName, sanitizeFileName, stripExtension } from '../core/filename.js';
 import { PAPER_MODES, QUALITY_PRESETS, displayPageSize } from '../core/layout.js';
 import { createSourceStore, isQuotaError } from '../web/source-store.js';
-import { imageThumbnailUrl, loadImageFile, prepareImageForExport, recompressJpeg } from '../web/image.js';
-import { closePdf, pdfPageLinks, pdfPageSize, pdfPageTitleGuess, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
+import { imageThumbnailUrl, loadImageFile, loadPictureFile, prepareImageForExport, recompressJpeg } from '../web/image.js';
+import { closePdf, pdfPageLinks, pdfPageSize, pdfPageTextLines, pdfPageTitleGuess, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
 import { loadMarkFont } from '../web/fonts.js';
 import { downloadBlob } from '../web/save.js';
 import { currentMode, saveMode } from '../web/mode.js';
@@ -662,10 +662,10 @@ function exportOptions(onImage = () => {}, readyImages = new Map()) {
   };
 }
 
-// ---- 注釈・署名 ----
+// ---- 文字・画像の編集（注釈・署名） ----
 
-// 署名・印鑑の画像は、注釈を「完了」したときにページリストに登録する（それまでは端末に保存だけしておく）
-const pendingAssets = new Map(); // sourceId → { width, height, byteLength }
+// 署名・印鑑・ふつうの画像は、「完了」したときにページリストに登録する（それまでは端末に保存だけしておく）
+const pendingAssets = new Map(); // sourceId → { width, height, byteLength, mimeType, name }
 const assetUrls = new Map(); // sourceId → 表示用URL
 
 async function assetUrl(sourceId) {
@@ -690,11 +690,88 @@ const signatureDialog = createSignatureDialog({
   },
 });
 
+/**
+ * 編集の画面に出すページの絵。消す範囲（消しゴム・直した行）があれば、1ページだけ実際にPDFにして、消したあとの絵にする。
+ * @returns {Promise<Blob | {blob: Blob, covered: string[]}>} covered：消せるものがなく、白で隠した範囲
+ */
+async function renderEditorPage(page, annotations = []) {
+  const regions = eraseRegions({ annotations });
+  if (regions.length === 0 || !doc.pages.some((p) => p.id === page.id)) {
+    return renderPageImage(page, store, { maxSide: 1600, format: 'jpeg' });
+  }
+  const one = { ...extractPages(doc, [page.id]), marks: null, layout: null };
+  // 消す範囲だけを入れる（ほかの注釈は、画面の上に描く）
+  const erase = regions.map(({ id, x, y, w, h }) => ({ id, type: 'erase', x, y, w, h }));
+  one.pages = one.pages.map(({ crop, ocr, annotations: _, ...p }) => ({ ...p, annotations: erase }));
+  const covered = [];
+  const bytes = await exportPdf(one, {
+    ...exportOptions(),
+    onErase: ({ id, removed }) => {
+      if (removed === 0) covered.push(id);
+    },
+  });
+  const id = `edit-${++markPreviewCount}`;
+  try {
+    return { blob: await renderPdfPage(id, async () => bytes, 0, { maxSide: 1600, type: 'image/jpeg' }), covered };
+  } finally {
+    closePdf(id);
+  }
+}
+
+/** 「文字を直す」で押せる文字の行。PDFの文字がなければ、文字認識（OCR）の結果を使う */
+async function editorTextLines(page) {
+  if (page.content.type === 'pdf') {
+    const lines = await pdfPageTextLines(page.content.sourceId, () => store.bytes(page.content.sourceId), page.content.pageIndex);
+    if (lines.length) return lines;
+  }
+  // 文字認識の行は、大きさと文字の並ぶ線を、行の高さから見積もる（編集の画面で決める）
+  return (page.ocr?.lines ?? []).map((line) => ({ ...line, baseline: null, size: null }));
+}
+
+/** 写真などの画像を選んでもらう（「文字・画像の編集」の「画像」） */
+function pickPicture() {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.addEventListener(
+      'change',
+      async () => {
+        const file = input.files?.[0];
+        if (!file) return resolve(null);
+        try {
+          const picture = await loadPictureFile(file);
+          const sourceId = newId('src');
+          await store.put(sourceId, picture.blob);
+          pendingAssets.set(sourceId, {
+            width: picture.width,
+            height: picture.height,
+            byteLength: picture.blob.size,
+            mimeType: picture.mimeType,
+            name: stripExtension(file.name) || '画像',
+          });
+          assetUrls.set(sourceId, URL.createObjectURL(picture.blob));
+          resolve({ sourceId, width: picture.width, height: picture.height });
+        } catch (error) {
+          console.error(error);
+          toast('この画像は読み込めませんでした');
+          resolve(null);
+        }
+      },
+      { once: true },
+    );
+    input.addEventListener('cancel', () => resolve(null), { once: true });
+    input.click();
+  });
+}
+
 const annotator = createAnnotator({
-  renderPage: (page) => renderPageImage(page, store, { maxSide: 1600, format: 'jpeg' }),
+  renderPage: renderEditorPage,
+  getTextLines: editorTextLines,
   getImageUrl: assetUrl,
   pickImage: () => signatureDialog.open(),
-  confirmDiscard: () => confirmDiscard('注釈'),
+  pickPicture,
+  confirmDiscard: () => confirmDiscard('編集'),
   // 注釈を変えたページだけが来る。まとめて1つの操作として保存する（「元に戻す」1回で戻せる）
   onApply: (changes) => {
     const targets = changes.filter(({ pageId }) => doc.pages.some((p) => p.id === pageId));
@@ -705,16 +782,17 @@ const annotator = createAnnotator({
         if (a.type !== 'image' || next.sources[a.sourceId]) continue;
         const info = pendingAssets.get(a.sourceId);
         if (!info) continue;
-        next = addSource(next, { id: a.sourceId, kind: 'image', asset: true, name: '署名・印鑑', mimeType: 'image/png', ...info });
+        const { mimeType = 'image/png', name = '署名・印鑑', ...size } = info;
+        next = addSource(next, { id: a.sourceId, kind: 'image', asset: true, name, mimeType, ...size });
         pendingAssets.delete(a.sourceId);
       }
       next = setAnnotations(next, pageId, annotations);
     }
-    update(next, '注釈');
-    if (targets.length > 1) toast(`${targets.length}ページの注釈を保存しました`);
+    update(next, '文字・画像の編集');
+    if (targets.length > 1) toast(`${targets.length}ページの編集を保存しました`);
     else {
       const count = targets[0].annotations.length;
-      toast(count ? `注釈を保存しました（${count}個）` : '注釈を外しました');
+      toast(count ? `編集を保存しました（${count}個）` : '編集を元に戻しました');
     }
   },
 });

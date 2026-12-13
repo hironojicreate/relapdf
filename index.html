@@ -489,6 +489,17 @@ dialog .actions.row { flex-direction: row; justify-content: flex-end; }
 .annotator .ann-hit { fill: transparent; stroke: transparent; }
 .annotator .sel-outline { fill: none; stroke: #5b8cff; stroke-dasharray: 6 4; pointer-events: none; }
 .annotator .sel-handle { fill: #fff; stroke: #2f6df6; cursor: nwse-resize; }
+.annotator .sel-handle[data-handle="width"] { cursor: ew-resize; }
+/* スマホ：道具の欄は折り返さず横にスクロールし、ページを大きく見せる */
+@media (max-width: 600px) {
+  .annotator-tools .tool-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .annotator-tools .tool-row::-webkit-scrollbar { display: none; }
+  .annotator-tools .tool-row > * { flex: none; }
+}
+.annotator .text-line { fill: rgba(91, 140, 255, .08); stroke: #5b8cff; stroke-dasharray: 4 3; cursor: text; }
+.annotator .text-line:hover { fill: rgba(91, 140, 255, .25); }
+.annotator .erase-area { fill: rgba(138, 147, 163, .06); stroke: #8a93a3; stroke-dasharray: 5 4; }
+.annotator.refreshing #annotator-page { opacity: .8; transition: opacity .2s; }
 .annotator-text {
   position: absolute; z-index: 2; min-width: 160px; max-width: 80%; padding: 4px 6px; resize: both;
   border: 2px solid #5b8cff; border-radius: 6px; background: rgba(255, 255, 255, .95); color: #111; font: inherit; font-size: 16px;
@@ -791,7 +802,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
           <span class="tool-buttons">
             <button type="button" class="btn" data-action="document-selected" data-needs-selection title="選んだ写真のページの背景を白く・文字をくっきりさせる（もう一度押すと元に戻す）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>書類モード</button>
             <button type="button" class="btn" data-action="rotate-selected" data-needs-selection title="選んだページを右に回転"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>回転</button>
-            <button type="button" class="btn" data-action="open-annotator" data-needs-selection title="選んだページに、文字・図形・署名や印鑑を書き込む"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17c3-1 4-6 6-6s1 5 3 5 3-4 5-4 2 2 4 2"/><path d="M3 21h18"/></svg>注釈・署名</button>
+            <button type="button" class="btn" data-action="open-annotator" data-needs-selection title="選んだページの文字や画像を直す・消す・足す（注釈・署名も）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>文字・画像の編集</button>
             <button type="button" class="btn" data-action="open-cropper" data-needs-selection title="選んだページの、残す範囲を決める"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>トリミング</button>
             <button type="button" class="btn danger-text" data-action="delete-selected" data-needs-selection title="選んだページを削除（Delete）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>削除</button>
           </span>
@@ -939,13 +950,16 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
 <div id="annotator" class="editor annotator" hidden role="dialog" aria-modal="true" aria-labelledby="annotator-title">
   <div class="editor-top">
     <button type="button" class="btn subtle" data-annot="cancel">キャンセル</button>
-    <h2 id="annotator-title">注釈・署名</h2>
+    <h2 id="annotator-title">文字・画像の編集</h2>
     <button type="button" class="btn primary" data-annot="apply">完了</button>
   </div>
-  <div class="annotator-tools" role="toolbar" aria-label="注釈の道具">
+  <div class="annotator-tools" role="toolbar" aria-label="編集の道具">
     <div class="tool-row">
       <button type="button" class="tool" data-tool="select" aria-pressed="true" title="選んで動かす"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l14 8-6 2-2 6z"/></svg><span>選ぶ</span></button>
-      <button type="button" class="tool" data-tool="text" aria-pressed="false" title="文字"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg><span>文字</span></button>
+      <button type="button" class="tool" data-tool="edit" aria-pressed="false" title="元からある文字の行を押して、書き直す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h10v2M9 5v12M7 17h4"/><path d="M14.5 19.5l5.5-5.5 2 2-5.5 5.5H14.5z"/></svg><span>文字を直す</span></button>
+      <button type="button" class="tool" data-tool="text" aria-pressed="false" title="新しく文字を書く"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg><span>文字</span></button>
+      <button type="button" class="tool" data-tool="erase" aria-pressed="false" title="なぞった所の文字や画像を消す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 21h13"/><path d="M3.5 14.5l9-9a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L11 19H7.5z"/><path d="M8 10l6 6"/></svg><span>消しゴム</span></button>
+      <button type="button" class="tool" data-annot="picture" title="写真などの画像を置く"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg><span>画像</span></button>
       <button type="button" class="tool" data-tool="rect" aria-pressed="false" title="四角"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/></svg><span>四角</span></button>
       <button type="button" class="tool" data-tool="ellipse" aria-pressed="false" title="丸"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="8" ry="6"/></svg><span>丸</span></button>
       <button type="button" class="tool" data-tool="line" aria-pressed="false" title="線"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19L19 5"/></svg><span>線</span></button>
@@ -963,10 +977,20 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
       </div>
       <label class="annot-size">文字
         <select id="annotator-size">
+          <option value="custom" hidden>元の大きさ</option>
           <option value="small">小</option>
           <option value="medium" selected>中</option>
           <option value="large">大</option>
           <option value="xlarge">特大</option>
+        </select>
+      </label>
+      <label class="annot-size">マーカー
+        <select id="annotator-marker">
+          <option value="">なし</option>
+          <option value="yellow">黄</option>
+          <option value="green">緑</option>
+          <option value="pink">ピンク</option>
+          <option value="blue">水色</option>
         </select>
       </label>
       <button type="button" class="btn subtle danger-text" data-annot="delete" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>削除</button>
