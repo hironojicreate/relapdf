@@ -55,7 +55,8 @@ export function createHeadingDialog({ onApply, hasTocPage }) {
     level.value = String(current?.level ?? 1);
     clear.hidden = !current;
     const back = page.backLink ?? lastBackLink();
-    backEnabled.checked = Boolean(page.backLink);
+    // 新しく見出しを付けるときは、はじめから付ける。付け直しのときは、いまの状態のまま
+    backEnabled.checked = current ? Boolean(page.backLink) : true;
     backText.value = back.text;
     backText.placeholder = defaultBackLink().text;
     backPosition.value = back.position;
