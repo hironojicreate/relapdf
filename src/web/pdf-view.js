@@ -112,3 +112,48 @@ export async function pdfThumbnailUrl(sourceId, getBytes, pageIndex, maxSide) {
   const blob = await renderPdfPage(sourceId, getBytes, pageIndex, { maxSide, quality: 0.8 });
   return URL.createObjectURL(blob);
 }
+
+/**
+ * PDFの1ページのリンク（押せる範囲と行き先）を読む。
+ * 範囲は、PDFにもともと付いている回転をかけた向きのページに対する0〜1の割合（左上が原点）。
+ * @returns {Promise<Array<{x: number, y: number, w: number, h: number, page?: number, url?: string}>>}
+ *   page は同じPDFの何ページ目か（0始まり）、url はウェブのリンク
+ */
+export async function pdfPageLinks(sourceId, getBytes, pageIndex) {
+  const pdf = await openPdf(sourceId, getBytes);
+  const page = await pdf.getPage(pageIndex + 1);
+  try {
+    const viewport = page.getViewport({ scale: 1, rotation: page.rotate });
+    const links = [];
+    for (const a of await page.getAnnotations({ intent: 'display' })) {
+      if (a.subtype !== 'Link' || !a.rect) continue;
+      // PDFの座標 → 画面の座標（viewport.transform は [a, b, c, d, e, f] の変換）
+      const [ta, tb, tc, td, te, tf] = viewport.transform;
+      const point = (x, y) => [ta * x + tc * y + te, tb * x + td * y + tf];
+      const [x1, y1] = point(a.rect[0], a.rect[1]);
+      const [x2, y2] = point(a.rect[2], a.rect[3]);
+      const box = {
+        x: Math.min(x1, x2) / viewport.width,
+        y: Math.min(y1, y2) / viewport.height,
+        w: Math.abs(x2 - x1) / viewport.width,
+        h: Math.abs(y2 - y1) / viewport.height,
+      };
+      if (a.url && /^(https?:|mailto:)/i.test(a.url)) {
+        links.push({ ...box, url: a.url });
+        continue;
+      }
+      let dest = a.dest;
+      if (typeof dest === 'string') dest = await pdf.getDestination(dest);
+      if (!Array.isArray(dest) || !dest[0]) continue;
+      try {
+        const target = typeof dest[0] === 'number' ? dest[0] : await pdf.getPageIndex(dest[0]);
+        links.push({ ...box, page: target });
+      } catch {
+        // 行き先のページが見つからない
+      }
+    }
+    return links;
+  } finally {
+    page.cleanup();
+  }
+}

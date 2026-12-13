@@ -41,7 +41,7 @@ import { defaultFileName, sanitizeFileName, stripExtension } from '../core/filen
 import { PAPER_MODES, QUALITY_PRESETS, displayPageSize } from '../core/layout.js';
 import { createSourceStore, isQuotaError } from '../web/source-store.js';
 import { imageThumbnailUrl, loadImageFile, prepareImageForExport, recompressJpeg } from '../web/image.js';
-import { closePdf, pdfPageSize, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
+import { closePdf, pdfPageLinks, pdfPageSize, pdfThumbnailUrl, renderPdfPage } from '../web/pdf-view.js';
 import { loadMarkFont } from '../web/fonts.js';
 import { downloadBlob } from '../web/save.js';
 import { currentMode, saveMode } from '../web/mode.js';
@@ -133,6 +133,12 @@ const els = {
 };
 
 const store = await createSourceStore();
+
+// 見本用のPDF（目次ページのサムネイル・プレビューのリンク）の状態。描き直し（render）から使うので、先に用意しておく
+let outputCache = null; // { doc, promise }
+let whitePng = null;
+let tocCardTimer = 0;
+const tocThumbs = new Map(); // `${id}:${k}` → 表示用URL
 const thumbnails = new Map(); // `${sourceId}:${pageIndex}` → Promise<string>（表示用URL）
 let doc = createDocument();
 let mode = currentMode();
@@ -1146,6 +1152,7 @@ function render() {
 
   const cards = doc.pages.map((page, index) => renderCard(page, index, count));
   els.grid.replaceChildren(...cards);
+  placeTocCards();
   placeVersion();
   // スマホの「戻る」で、いつも ③→②→① の順に戻れるよう、履歴の並びを今の段階に合わせる
   if (historyReady && easy) stepHistory.sync(step);
@@ -1506,16 +1513,179 @@ const tools = createToolsDialog({
 });
 
 const preview = createPreview({
-  getDoc: () => doc,
+  // ページの並びに、目次ページ（PDFを作成するときに入るページ）も入れる
+  getItems: async () => {
+    const items = doc.pages.map((page) => ({ key: page.id, page }));
+    const data = needsOutputPreview() ? await outputPreview().catch(() => null) : null;
+    if (data?.toc) {
+      const tocItems = Array.from({ length: data.toc.count }, (_, k) => ({ key: `toc:${k}`, toc: k, label: '目次' }));
+      items.splice(data.toc.pageIndex, 0, ...tocItems);
+    }
+    return items;
+  },
   // トリミング・書き込み・注釈・フォーム入力があるときは、書き出したときと同じ見た目にする
-  renderPreview: (page, maxSide) =>
-    page.annotations?.length ||
-    page.crop ||
-    hasMarks(doc.marks) ||
-    (page.content.type === 'pdf' && doc.forms?.[page.content.sourceId])
+  renderItem: async (item, maxSide) => {
+    if (item.toc !== undefined) {
+      const data = await outputPreview();
+      return renderPdfPage(data.id, async () => data.bytes, data.toc.pageIndex + item.toc, { maxSide });
+    }
+    const { page } = item;
+    return page.annotations?.length ||
+      page.crop ||
+      hasMarks(doc.marks) ||
+      (page.content.type === 'pdf' && doc.forms?.[page.content.sourceId])
       ? renderAsExported(page, { maxSide })
-      : renderPageImage(page, store, { maxSide, format: 'jpeg' }),
+      : renderPageImage(page, store, { maxSide, format: 'jpeg' });
+  },
+  // リンクは、見本用に作ったPDF（割付をかけない）から読む。そのPDFのページの並びは、プレビューの並びと同じ
+  getLinks: async (item, index) => {
+    if (!needsOutputPreview()) return [];
+    const data = await outputPreview();
+    return pdfPageLinks(data.id, async () => data.bytes, index);
+  },
 });
+
+// ---- 見本用のPDF（目次ページのサムネイル・プレビューのリンク） ----
+
+/** 見本用のPDFが要るか：目次ページを作るとき、または読み込んだPDFのリンクを残すとき */
+function needsOutputPreview() {
+  const toc = normalizeToc(doc.toc);
+  if (toc.page.enabled) return true;
+  return toc.keepOriginal && Object.values(doc.sources).some((s) => s.kind === 'pdf' && s.linkCount > 0);
+}
+
+
+/** 写真のページの代わりに使う、白い小さな画像（見本では写真の中身は要らないので、早く作るため） */
+async function whiteImage() {
+  if (!whitePng) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 2;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, 2, 2);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    whitePng = new Uint8Array(await blob.arrayBuffer());
+  }
+  return whitePng;
+}
+
+/**
+ * 今のページリストを、見本用にPDFにする（ページリストが変わるまで使い回す）。
+ * 割付はかけないので、ページの並びは画面のページ（と目次ページ）の並びと同じになる。
+ * 写真の中身・注釈・文字認識は入れない（目次とリンクの見本には要らないので、早く作るため）。
+ * @returns {Promise<{id: string, bytes: Uint8Array, toc: {pageIndex: number, count: number} | null}>}
+ */
+function outputPreview() {
+  if (outputCache?.doc === doc) return outputCache.promise;
+  const previous = outputCache;
+  const target = doc;
+  const id = `output-preview-${++markPreviewCount}`;
+  const promise = (async () => {
+    const draft = { ...target, pages: target.pages.map(({ annotations, ocr, ...page }) => page) };
+    let toc = null;
+    const bytes = await exportPdf(draft, {
+      ...exportOptions(),
+      getImage: async (page) => {
+        const source = target.sources[page.content.sourceId];
+        return { bytes: await whiteImage(), format: 'png', width: source?.width || 595, height: source?.height || 842 };
+      },
+      onToc: (info) => (toc = info),
+      impose: false,
+    });
+    return { id, bytes, toc };
+  })();
+  outputCache = { doc: target, promise };
+  previous?.promise.then((data) => closePdf(data.id)).catch(() => {});
+  return promise;
+}
+
+
+/**
+ * ページの一覧に、目次ページ（PDFを作成するときに入るページ）のカードを入れる。
+ * すぐに仮のカードを置き、見本用のPDFができたら、目次ページの数だけサムネイル付きのカードにする。
+ */
+function placeTocCards() {
+  clearTimeout(tocCardTimer);
+  const toc = normalizeToc(doc.toc);
+  if (!toc.page.enabled || doc.pages.length === 0) return;
+  const at = toc.page.position === 'after-first' && doc.pages.length > 1 ? 1 : 0;
+  const insert = (cards) => {
+    for (const card of els.grid.querySelectorAll('.toc-card')) card.remove();
+    const before = els.grid.querySelectorAll('.page-card')[at] ?? null;
+    for (const card of cards) els.grid.insertBefore(card, before);
+  };
+  insert([tocCard(0, null)]);
+  const target = doc;
+  tocCardTimer = setTimeout(async () => {
+    try {
+      const data = await outputPreview();
+      if (doc !== target) return;
+      if (!data.toc) {
+        insert([]);
+        return;
+      }
+      const urls = [];
+      for (let k = 0; k < data.toc.count; k++) {
+        const key = `${data.id}:${k}`;
+        if (!tocThumbs.has(key)) {
+          const blob = await renderPdfPage(data.id, async () => data.bytes, data.toc.pageIndex + k, { maxSide: 360, quality: 0.8 });
+          tocThumbs.set(key, URL.createObjectURL(blob));
+        }
+        urls.push(tocThumbs.get(key));
+      }
+      // 古い見本のサムネイルは捨てる
+      for (const [key, url] of tocThumbs) {
+        if (!key.startsWith(`${data.id}:`)) {
+          URL.revokeObjectURL(url);
+          tocThumbs.delete(key);
+        }
+      }
+      if (doc !== target) return;
+      insert(urls.map((url, k) => tocCard(k, url, data.toc.count)));
+    } catch (error) {
+      console.error('目次ページの見本を作れませんでした', error);
+      if (doc === target) insert([]);
+    }
+  }, 300);
+}
+
+/** 目次ページのカード（並べ替え・選択はできない。押すと目次・しおりの設定を開く） */
+function tocCard(k, url, count = 1) {
+  const li = document.createElement('li');
+  li.className = 'toc-card';
+  li.dataset.toc = String(k);
+  const thumb = document.createElement('div');
+  thumb.className = 'thumb';
+  const number = document.createElement('span');
+  number.className = 'page-no';
+  number.textContent = count > 1 ? `目次${k + 1}` : '目次';
+  thumb.append(number);
+  if (url) {
+    const img = document.createElement('img');
+    img.alt = '目次ページ';
+    img.draggable = false;
+    img.src = url;
+    thumb.append(img);
+  } else {
+    const spinner = document.createElement('div');
+    spinner.className = 'spinner';
+    thumb.append(spinner);
+  }
+  const label = document.createElement('div');
+  label.className = 'page-src';
+  label.textContent = '目次ページ（作成時に入ります）';
+  label.title = label.textContent;
+  const actions = document.createElement('div');
+  actions.className = 'page-actions';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn subtle toc-card-edit';
+  button.dataset.action = 'open-toc';
+  button.textContent = '目次の設定';
+  actions.append(button);
+  li.append(thumb, label, actions);
+  return li;
+}
 
 /** スマホの「戻る」で閉じられる画面（カメラ・補正画面・ダイアログ）が開いていれば閉じる */
 function closeOverlay() {
@@ -1761,6 +1931,8 @@ els.grid.addEventListener('dblclick', (event) => {
   if (mode !== 'detail' || event.target.closest('button')) return;
   const card = event.target.closest('.page-card');
   if (card) preview.open(card.dataset.id);
+  const tocCardEl = event.target.closest('.toc-card');
+  if (tocCardEl) preview.open(`toc:${tocCardEl.dataset.toc}`);
 });
 // ページ以外の場所をクリックしたら、選択を外す
 els.workspace.addEventListener('click', (event) => {

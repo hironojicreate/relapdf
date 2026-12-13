@@ -153,7 +153,7 @@ body.mode-easy .toolbar [data-action="clear"] { padding: 0 6px; }
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
 }
 body.mode-easy .page-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
-.page-card {
+.page-card, .toc-card {
   display: flex; flex-direction: column;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow); overflow: hidden;
@@ -418,6 +418,10 @@ dialog .note { margin: 0 0 16px; font-size: 13px; color: var(--text-muted); }
   content: attr(data-drag-count) "ページ"; position: absolute; top: -10px; right: -10px; z-index: 3;
   padding: 2px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 700;
 }
+.toc-card { position: relative; border-style: dashed; }
+.toc-card .page-no { background: var(--text-muted); }
+.toc-card .page-actions { justify-content: center; }
+.toc-card-edit { min-height: 40px; font-size: 13px; }
 body.mode-detail .page-card { cursor: default; user-select: none; -webkit-user-select: none; }
 .hint { flex: 1 1 100%; margin: 0; font-size: 12px; color: var(--text-muted); order: 10; }
 .tool-dialog { width: min(480px, calc(100vw - 32px)); }
@@ -547,6 +551,11 @@ dialog .actions.row { flex-direction: row; justify-content: flex-end; }
   color: #fff; font-size: 34px; cursor: pointer;
 }
 .preview-nav:disabled { opacity: .25; cursor: default; }
+.preview-links { position: absolute; inset: 0; pointer-events: none; }
+.preview-link {
+  position: absolute; padding: 0; border: 0; border-radius: 3px; background: transparent; cursor: pointer; pointer-events: auto;
+}
+.preview-link:hover, .preview-link:focus-visible { background: rgba(60, 130, 255, .18); outline: 2px solid rgba(60, 130, 255, .7); }
 .preview-spinner { position: absolute; inset: 0; margin: auto; display: none; }
 .preview-dialog.loading .preview-spinner { display: block; }
 
@@ -1414,6 +1423,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
   <div class="preview-stage">
     <button type="button" class="preview-nav" id="preview-prev" data-preview="prev" aria-label="前のページ">‹</button>
     <img id="preview-img" alt="">
+    <div class="preview-links" id="preview-links"></div>
     <div class="spinner preview-spinner"></div>
     <button type="button" class="preview-nav" id="preview-next" data-preview="next" aria-label="次のページ">›</button>
   </div>

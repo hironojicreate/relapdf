@@ -65,6 +65,35 @@ test('見出しを付けて目次ページを作り、元のPDFのしおり・�
   await expect(page.locator('#toc-status')).toContainText('見出し1件・目次ページ（モダン（色の帯））');
   await expect(cards(page).nth(2).locator('.badge')).toContainText('見出し');
 
+  // ページの一覧に、目次ページのカードが入る（最初のページの前）
+  const tocCard = page.locator('.toc-card');
+  await expect(tocCard).toHaveCount(1);
+  await expect(tocCard.locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 20_000 });
+  await expect(page.locator('#page-grid > li').first()).toHaveClass(/toc-card/);
+  await expect(cards(page)).toHaveCount(4);
+
+  // プレビューにも目次ページが入り、リンクを押すとそのページへ移る
+  await tocCard.locator('.thumb').dblclick();
+  const preview = page.locator('#preview-dialog');
+  await expect(page.locator('#preview-label')).toHaveText('1 / 5（目次）');
+  const links = preview.locator('.preview-link');
+  await expect(links).toHaveCount(5);
+  await links.nth(2).click(); // 第2部 データ（4ページ目）
+  await expect(page.locator('#preview-label')).toHaveText('4 / 5');
+  // 元のPDFのリンク（Section 2.1 の名前の付いた行き先は、2ページ目の「3ページ目へ」）
+  await page.click('#preview-prev');
+  await expect(page.locator('#preview-label')).toHaveText('3 / 5');
+  await expect(links).toHaveCount(1);
+  await links.first().click();
+  await expect(page.locator('#preview-label')).toHaveText('4 / 5');
+  await page.click('#preview-prev');
+  await page.click('#preview-prev');
+  await expect(page.locator('#preview-label')).toHaveText('2 / 5');
+  await expect(links).toHaveCount(2);
+  await expect(links.nth(1)).toHaveAttribute('data-url', 'https://example.com/');
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+
   // 読み込み直しても残る
   await page.evaluate(() => window.__relapdf.flushSave());
   await page.reload();
@@ -109,10 +138,12 @@ test('すべて外すと、見出しと目次ページがなくなる', async ({
   await dialog.locator('button[type="submit"]').click();
   await openExportSettings(page);
   await expect(page.locator('#toc-status')).toContainText('見出し1件・目次ページ（シンプル）');
+  await expect(page.locator('.toc-card img')).toHaveCount(1, { timeout: 20_000 });
 
   await page.click('[data-action="open-toc"]');
   await expect(dialog.locator('.toc-title')).toHaveValue('はじめに');
   await dialog.locator('[data-action="toc-clear"]').click();
   await expect(page.locator('#toast')).toContainText('目次・しおりを外しました');
   await expect(page.locator('#toc-status')).toBeHidden();
+  await expect(page.locator('.toc-card')).toHaveCount(0);
 });

@@ -107,12 +107,15 @@ export async function inspectPdf(bytes) {
  *   注釈の画像（署名・印鑑）の中身を返す。画像の注釈があるときだけ呼ぶ
  * @param {{ offset: number, total: number }} [options.markNumbering]
  *   書き込みのページ番号の数え方を変える（見本として一部のページだけ書き出すとき。offset は最初のページが元の何ページ目か）
+ * @param {boolean} [options.impose] false にすると、用紙・割付の設定があっても並べ直さない（画面の見本用）
  * @param {(info: {pageIndex: number, count: number}) => void} [options.onToc]
  *   目次ページを入れたとき、出来上がったPDFの何ページ目から何ページ入れたかを知らせる（目次の見本に使う）
  * @returns {Promise<Uint8Array>}
  */
 export async function exportPdf(doc, options) {
   const { getSourceBytes, getImage, getFont, getAnnotationImage, markNumbering, compress, onToc, paper = 'a4', title, date = new Date() } = options;
+  // impose: false のときは、割付で並べ直さない（画面の見本用。目次のページ番号は割付したときと同じにする）
+  const imposeSheets = options.impose !== false;
   if (doc.pages.length === 0) throw new Error('ページがありません');
   const toc = normalizeToc(doc.toc);
 
@@ -242,13 +245,13 @@ export async function exportPdf(doc, options) {
   // 用紙サイズの変換・割付：ページを新しい用紙に並べ直す（リンクとしおりの行き先も、並べ直した用紙に移す）
   let result = out;
   let destOf = (entry) => ({ page: out.getPage(entry.pageIndex), left: entry.left, top: entry.top });
-  if (layout) {
+  if (layout && imposeSheets) {
     const imposed = await impose(out, layout, doc, { title, date });
     result = imposed.pdf;
     destOf = (entry) => imposed.destOf(entry.pageIndex, entry);
     moveLinks(readLinks(out), imposed);
   }
-  if (tocInfo) onToc?.({ pageIndex: layout ? Math.floor(tocInfo.pageIndex / layout.nup) : tocInfo.pageIndex, count: tocInfo.count });
+  if (tocInfo) onToc?.({ pageIndex: layout && imposeSheets ? Math.floor(tocInfo.pageIndex / layout.nup) : tocInfo.pageIndex, count: tocInfo.count });
 
   if (hasMarks(doc.marks)) {
     await drawMarks(result, normalizeMarks(doc.marks), { loadFont: () => fontFor(result), date, numbering: markNumbering });
