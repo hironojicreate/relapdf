@@ -71,6 +71,47 @@ test('書類モード：大きな黒い文字の中も、白く抜けない', ()
   assert.ok(pixel(img, 150, 100)[0] >= 245, '紙');
 });
 
+/** くっきりした影（右下が暗い）のかかった紙に、文字の線がある絵。noise を付けると暗い所ほどざらつく */
+function shadowPage({ width = 300, height = 400, shade = 0.5, noise = 0 } = {}) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  let seed = 1;
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const light = x > 150 && y > 200 ? shade : 1;
+      let v = 235 * light;
+      if (y % 25 < 3 && x > 20 && x < 280) v *= 0.25;
+      v += random() * noise;
+      data.set([v, v, v, 255], (y * width + x) * 4);
+    }
+  }
+  return { data, width, height };
+}
+
+test('書類モード：影のふちが灰色の帯で残らない', () => {
+  const img = applyDocumentFilter(shadowPage());
+  // 影の中の、ふちのすぐ近く（文字の行のあいだ）
+  for (const [x, y] of [[155, 215], [165, 240], [200, 210], [290, 390], [155, 390]]) {
+    const [r] = pixel(img, x, y);
+    assert.ok(r >= 240, `影の中 (${x}, ${y}): ${r}`);
+  }
+  assert.ok(pixel(img, 200, 251)[0] <= 60, '影の中の文字は黒い');
+});
+
+test('書類モード：暗い所のざらつきは白にそろえる', () => {
+  const img = applyDocumentFilter(shadowPage({ shade: 0.35, noise: 12 }));
+  let gray = 0;
+  let total = 0;
+  for (let y = 230; y < 400; y++) {
+    for (let x = 180; x < 300; x++) {
+      if (y % 25 < 6 || y % 25 > 22) continue; // 文字の行とそのまわりは数えない
+      total += 1;
+      if (pixel(img, x, y)[0] < 230) gray += 1;
+    }
+  }
+  assert.ok(gray / total < 0.02, `灰色の点 ${((gray / total) * 100).toFixed(1)}%`);
+});
+
 test('署名の画像：白い紙を透明にし、インクは残す。色をそろえられる', async () => {
   const { removeWhiteBackground, opaqueBounds } = await import('../../src/core/color.js');
   const width = 40;

@@ -33,18 +33,24 @@ export function applyBrightness(image, factor) {
 
 // ---- 書類モード ----
 
-const DOC_GRID = 32; // 明るさのムラを調べるときに、長辺を何マスに分けるか
+const DOC_GRID = 48; // 明るさのムラを調べるときに、長辺を何マスに分けるか
 const DOC_PERCENTILE = 0.9; // マスの中で、この割合より明るい画素を「紙の白」とみなす
 const DOC_MIN_BACKGROUND = 48; // これより暗い所は紙とみなさない（暗い所を無理に白くしない）
 const DOC_BLACK = 40; // 白くそろえたあと、これより暗い所は黒にする
-const DOC_WHITE = 215; // 白くそろえたあと、これより明るい所は白にする
+const DOC_WHITE = 220; // 白くそろえたあと、これより明るい所は白にする
+const DOC_WHITE_PER_GAIN = 5; // 暗い所を明るくした分だけ、白にする基準を下げる（ざらつきを白に飛ばすため）
+const DOC_WHITE_MIN = 180; // 白にする基準の下限
+const DOC_DENOISE = 0.8; // ざらつきを抑えるぼかしの強さ（ピクセル）
+const DOC_SHARPEN_RADIUS = 2; // 輪郭を強めるときに比べる、広いぼかしの強さ（ピクセル）
+const DOC_SHARPEN = 0.6; // 輪郭を強める量
 
 /**
  * 書類モード：影や照明のムラを消して紙を白くし、文字をくっきりさせる（元の配列を書き換える）。
  * 1. 画像を小さなマスに分け、マスごとに「紙の白」の明るさを調べる（文字の黒は無視する）
- * 2. 大きな文字のマスでも紙の明るさを取れるよう、まわりのマスで補い、なめらかにする
+ * 2. 大きな文字のマスでも紙の明るさを取れるよう、まわりのマスで補う（影のふちは広げない）
  * 3. 各画素をその場所の紙の明るさで割って、紙を白にそろえる（色の付いた印鑑などの色は残る）
- * 4. 白と黒の幅を少し広げて、くっきりさせる
+ * 4. 少しぼかしてざらつきを抑え、輪郭を強めて、白と黒の幅を広げる。暗い所を大きく明るくした所ほど、
+ *    白にする基準を下げる（暗い写真のざらつきが灰色の点で残らないように）
  */
 export function applyDocumentFilter(image) {
   const { data, width, height } = image;
@@ -77,41 +83,101 @@ export function applyDocumentFilter(image) {
     }
   }
 
-  // 2. まわりのマスの明るい方を取り（大きな文字の対策）、そのあと平均してなめらかにする
+  // 2. まわりのマスの明るい方を取って文字のマスを埋め（大きな文字の対策）、そのあと暗い方を取って、
+  //    影のふちで広がった明るい所を元に戻す（影のふちが灰色の帯で残らないように）。マスの間は下で補間するので、なめらかにつながる
   grid = gridFilter(grid, gw, gh, Math.max);
   grid = gridFilter(grid, gw, gh, Math.max);
-  grid = gridFilter(grid, gw, gh, (...v) => v.reduce((a, b) => a + b, 0) / v.length);
-  grid = gridFilter(grid, gw, gh, (...v) => v.reduce((a, b) => a + b, 0) / v.length);
+  grid = gridFilter(grid, gw, gh, Math.min);
+  grid = gridFilter(grid, gw, gh, Math.min);
 
-  // 3〜4. 画素ごとに、その場所の紙の明るさで割って白にそろえ、白と黒の幅を広げる
-  const levels = new Float32Array(256 * 4); // 値 × 倍率 を、最終的な明るさにする表（倍率は 1/4 刻み）
-  for (let v = 0; v < levels.length; v++) {
-    const t = (v / 4 - DOC_BLACK) / (DOC_WHITE - DOC_BLACK);
-    levels[v] = Math.round(Math.min(1, Math.max(0, t)) * 255);
-  }
-  const lastIndex = levels.length - 1;
-  for (let y = 0; y < height; y++) {
-    // マスの中心の間で、紙の明るさを補間する
+  /** (x, y) の紙の明るさ（マスの中心の間で補間する） */
+  const paperAt = (x, y) => {
     const fy = Math.min(gh - 1, Math.max(0, (y + 0.5) / block - 0.5));
     const gy0 = Math.floor(fy);
     const gy1 = Math.min(gh - 1, gy0 + 1);
     const ty = fy - gy0;
+    const fx = Math.min(gw - 1, Math.max(0, (x + 0.5) / block - 0.5));
+    const gx0 = Math.floor(fx);
+    const gx1 = Math.min(gw - 1, gx0 + 1);
+    const tx = fx - gx0;
+    const top = grid[gy0 * gw + gx0] * (1 - tx) + grid[gy0 * gw + gx1] * tx;
+    const bottom = grid[gy1 * gw + gx0] * (1 - tx) + grid[gy1 * gw + gx1] * tx;
+    return Math.max(DOC_MIN_BACKGROUND, top * (1 - ty) + bottom * ty);
+  };
+
+  // 3. 紙の明るさで割って白にそろえたときの明るさ（大きな画像でもメモリを使いすぎないよう 0〜255 で持つ）
+  const n = width * height;
+  const level = new Uint8ClampedArray(n);
+  for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const fx = Math.min(gw - 1, Math.max(0, (x + 0.5) / block - 0.5));
-      const gx0 = Math.floor(fx);
-      const gx1 = Math.min(gw - 1, gx0 + 1);
-      const tx = fx - gx0;
-      const top = grid[gy0 * gw + gx0] * (1 - tx) + grid[gy0 * gw + gx1] * tx;
-      const bottom = grid[gy1 * gw + gx0] * (1 - tx) + grid[gy1 * gw + gx1] * tx;
-      const background = Math.max(DOC_MIN_BACKGROUND, top * (1 - ty) + bottom * ty);
-      const gain = (255 / background) * 4;
-      const i = (y * width + x) * 4;
-      data[i] = levels[Math.min(lastIndex, Math.round(data[i] * gain))];
-      data[i + 1] = levels[Math.min(lastIndex, Math.round(data[i + 1] * gain))];
-      data[i + 2] = levels[Math.min(lastIndex, Math.round(data[i + 2] * gain))];
+      const p = y * width + x;
+      const i = p * 4;
+      level[p] = (luminance(data[i], data[i + 1], data[i + 2]) * 255) / paperAt(x, y);
+    }
+  }
+
+  // 4. ざらつきを抑え（少しぼかす）、輪郭を強める（広くぼかした絵との差を足す）
+  const work = new Uint8ClampedArray(n);
+  const smooth = gaussianBlur(level, width, height, DOC_DENOISE, work, level);
+  const wide = gaussianBlur(smooth, width, height, DOC_SHARPEN_RADIUS, work, new Uint8ClampedArray(n));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const p = y * width + x;
+      const i = p * 4;
+      const paper = paperAt(x, y);
+      const gain = 255 / paper;
+      const white = Math.max(DOC_WHITE_MIN, DOC_WHITE - DOC_WHITE_PER_GAIN * (gain - 1));
+      const sharp = smooth[p] + DOC_SHARPEN * (smooth[p] - wide[p]);
+      const t = Math.min(1, Math.max(0, (sharp - DOC_BLACK) / (white - DOC_BLACK)));
+      // 色（印鑑の赤など）は、明るさとの差として残す。白に近い所ほど弱める（紙の色ムラを残さない）
+      const r = data[i] * gain;
+      const g = data[i + 1] * gain;
+      const b = data[i + 2] * gain;
+      const l = (r * 77 + g * 150 + b * 29) / 256;
+      const keep = 1 - t * t;
+      const v = t * 255;
+      data[i] = v + (r - l) * keep;
+      data[i + 1] = v + (g - l) * keep;
+      data[i + 2] = v + (b - l) * keep;
     }
   }
   return image;
+}
+
+/**
+ * 0〜255 の明るさの絵をぼかす（横と縦に分けてかける）。work は途中に使う入れ物、out は結果を入れる所（src と同じでもよい）
+ */
+function gaussianBlur(src, width, height, sigma, work, out) {
+  const radius = Math.max(1, Math.ceil(sigma * 2.5));
+  const kernel = new Float32Array(radius * 2 + 1);
+  let sum = 0;
+  for (let k = -radius; k <= radius; k++) {
+    kernel[k + radius] = Math.exp(-(k * k) / (2 * sigma * sigma));
+    sum += kernel[k + radius];
+  }
+  for (let k = 0; k < kernel.length; k++) kernel[k] /= sum;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      let a = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const xx = x + k < 0 ? 0 : x + k >= width ? width - 1 : x + k;
+        a += src[row + xx] * kernel[k + radius];
+      }
+      work[row + x] = a;
+    }
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let a = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const yy = y + k < 0 ? 0 : y + k >= height ? height - 1 : y + k;
+        a += work[yy * width + x] * kernel[k + radius];
+      }
+      out[y * width + x] = a;
+    }
+  }
+  return out;
 }
 
 function luminance(r, g, b) {
