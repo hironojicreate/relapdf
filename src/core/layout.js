@@ -9,9 +9,12 @@ import { outputSize, toPixels } from './perspective.js';
 /** 写真をPDFにするときの用紙。'a4' はA4に収める、'image' は写真の縦横比のまま */
 export const PAPER_MODES = Object.freeze(['a4', 'image']);
 
-/** 圧縮の設定。dpi は用紙に置いたときの解像度の上限 */
+/**
+ * 圧縮の設定。dpi は用紙に置いたときの解像度の上限。
+ * 標準は v0.14.0 で 150dpi・80% から上げた（撮った書類の小さな文字がぼやけないように。1ページ約1.6倍の大きさ）
+ */
 export const QUALITY_PRESETS = Object.freeze({
-  standard: Object.freeze({ dpi: 150, jpegQuality: 0.8 }),
+  standard: Object.freeze({ dpi: 200, jpegQuality: 0.85 }),
   high: Object.freeze({ dpi: 300, jpegQuality: 0.9 }),
 });
 

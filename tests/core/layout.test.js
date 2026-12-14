@@ -35,10 +35,10 @@ test('写真のサイズのまま：用紙は写真と同じ比率で、長辺�
 });
 
 test('画質に合わせて縮小する（拡大はしない）', () => {
-  // A4縦いっぱい（幅595.28pt＝8.27インチ）なら、標準150dpiで約1240px、高画質300dpiで約2480px
+  // A4縦いっぱい（幅595.28pt＝8.27インチ）なら、標準200dpiで約1654px、高画質300dpiで約2480px
   const std = targetImageSize(2480, 3508, 'standard');
-  assert.ok(Math.abs(std.width - 1240) <= 1);
-  assert.equal(std.jpegQuality, 0.8);
+  assert.ok(Math.abs(std.width - 1654) <= 1);
+  assert.equal(std.jpegQuality, 0.85);
   const high = targetImageSize(2480, 3508, 'high');
   assert.ok(Math.abs(high.width - 2480) <= 1);
   const small = targetImageSize(400, 300, 'high');
