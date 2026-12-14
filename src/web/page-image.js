@@ -35,6 +35,7 @@ export async function renderPageImage(page, store, { dpi = 150, format = 'jpeg',
     return renderImagePage(await store.get(content.sourceId), {
       perspective: page.perspective,
       filter: page.filter,
+      brightness: page.brightness ?? 0,
       rotation: page.rotation,
       type,
       quality,

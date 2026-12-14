@@ -5,7 +5,7 @@
 
 import { MAX_SOURCE_LONG_SIDE, fitLongSide, targetImageSize } from '../core/layout.js';
 import { outputSize, toPixels, warpPerspective } from '../core/perspective.js';
-import { applyDocumentFilter } from '../core/color.js';
+import { applyAutoLevels, applyBrightnessCurve, applyDocumentFilter } from '../core/color.js';
 import { detectCorners } from './detect-image.js';
 
 /** 読み込めない画像形式のときのエラー */
@@ -156,15 +156,19 @@ function correctedSize(decoded, perspective) {
 
 /**
  * 写真のページを、指定の大きさの canvas に描く。
- * 4点補正 → 縮小 → 色補正（書類モード）の順にかける。
- * @param {{ perspective?: object|null, filter?: string }} page
+ * 4点補正 → 縮小 → 色補正（書類モード・明るさの自動補正）→ 明るさ の順にかける。
+ * 明るさは、書類モードのページには使わない（書類モードが紙の明るさをそろえるため）。
+ * @param {{ perspective?: object|null, filter?: string, brightness?: number }} page
  */
-function drawPage(decoded, { perspective = null, filter = 'none' }, width, height) {
+function drawPage(decoded, { perspective = null, filter = 'none', brightness = 0 }, width, height) {
   const canvas = perspective ? drawCorrected(decoded, perspective, width, height) : drawResized(decoded.source, width, height);
-  if (filter === 'document') {
+  const amount = filter === 'document' ? 0 : brightness || 0;
+  if (filter === 'document' || filter === 'auto' || amount !== 0) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const image = ctx.getImageData(0, 0, width, height);
-    applyDocumentFilter(image);
+    if (filter === 'document') applyDocumentFilter(image);
+    if (filter === 'auto') applyAutoLevels(image);
+    applyBrightnessCurve(image, amount);
     ctx.putImageData(image, 0, 0);
   }
   return canvas;
@@ -172,16 +176,16 @@ function drawPage(decoded, { perspective = null, filter = 'none' }, width, heigh
 
 /**
  * 書き出し用の画像を作る。4点補正・書類モードをかけ、画質の設定に合わせて縮小する。
- * @param {{ quality?: string, paper?: string, perspective?: object|null, filter?: string }} options
+ * @param {{ quality?: string, paper?: string, perspective?: object|null, filter?: string, brightness?: number }} options
  * @returns {Promise<{bytes: Uint8Array, format: 'jpeg', width: number, height: number}>}
  *   width/height は補正後の画像の大きさ（用紙への配置の計算に使う）
  */
-export async function prepareImageForExport(blob, { quality = 'standard', paper = 'a4', perspective = null, filter = 'none' } = {}) {
+export async function prepareImageForExport(blob, { quality = 'standard', paper = 'a4', perspective = null, filter = 'none', brightness = 0 } = {}) {
   const decoded = await decodeImage(blob);
   try {
     const size = correctedSize(decoded, perspective);
     const target = targetImageSize(size.width, size.height, quality, paper);
-    const canvas = drawPage(decoded, { perspective, filter }, target.width, target.height);
+    const canvas = drawPage(decoded, { perspective, filter, brightness }, target.width, target.height);
     const jpeg = await canvasToBlob(canvas, 'image/jpeg', target.jpegQuality);
     return {
       bytes: new Uint8Array(await jpeg.arrayBuffer()),
@@ -217,12 +221,12 @@ export async function recompressJpeg({ bytes, width, height, targetWidth, target
 }
 
 /** サムネイル用の小さな画像を作り、表示用のURLを返す（4点補正・書類モードを反映する） */
-export async function imageThumbnailUrl(blob, maxSide, { perspective = null, filter = 'none' } = {}) {
+export async function imageThumbnailUrl(blob, maxSide, { perspective = null, filter = 'none', brightness = 0 } = {}) {
   const decoded = await decodeImage(blob);
   try {
     const corrected = correctedSize(decoded, perspective);
     const size = fitLongSide(corrected.width, corrected.height, maxSide);
-    const canvas = drawPage(decoded, { perspective, filter }, size.width, size.height);
+    const canvas = drawPage(decoded, { perspective, filter, brightness }, size.width, size.height);
     return URL.createObjectURL(await canvasToBlob(canvas, 'image/jpeg', 0.8));
   } finally {
     decoded.close();
@@ -232,14 +236,14 @@ export async function imageThumbnailUrl(blob, maxSide, { perspective = null, fil
 /**
  * 画像のページを、1枚の画像ファイルにする（PDF→画像の書き出し・大きなプレビュー用）。
  * 4点補正・書類モードとユーザーの回転をかける。大きさは元データのまま（長辺は元データの上限まで）。
- * @param {{ perspective?: object|null, filter?: string, rotation?: number, type?: string, quality?: number, maxSide?: number }} options
+ * @param {{ perspective?: object|null, filter?: string, brightness?: number, rotation?: number, type?: string, quality?: number, maxSide?: number }} options
  */
-export async function renderImagePage(blob, { perspective = null, filter = 'none', rotation = 0, type = 'image/jpeg', quality = 0.92, maxSide } = {}) {
+export async function renderImagePage(blob, { perspective = null, filter = 'none', brightness = 0, rotation = 0, type = 'image/jpeg', quality = 0.92, maxSide } = {}) {
   const decoded = await decodeImage(blob);
   try {
     const corrected = correctedSize(decoded, perspective);
     const size = maxSide ? fitLongSide(corrected.width, corrected.height, maxSide) : corrected;
-    const page = drawPage(decoded, { perspective, filter }, size.width, size.height);
+    const page = drawPage(decoded, { perspective, filter, brightness }, size.width, size.height);
     const sideways = rotation === 90 || rotation === 270;
     const canvas = document.createElement('canvas');
     canvas.width = sideways ? size.height : size.width;

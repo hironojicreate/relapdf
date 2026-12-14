@@ -4,7 +4,7 @@
 // 「完了」を押すと、渡した写真の処理が終わるのを待ってから閉じる。
 // 「書類モード」がオンのときは、撮った写真に書類モード（背景を白く・文字をくっきり）を付けて渡す。
 
-import { CameraError, applyCameraZoom, captureFrame, startCamera, stopCamera, zoomCapability } from '../web/camera.js';
+import { CameraError, applyCameraZoom, applyTorch, captureFrame, startCamera, stopCamera, torchCapability, zoomCapability } from '../web/camera.js';
 import { brightnessFactor } from '../core/color.js';
 import { clampZoom, pinchDistance, visibleVideoRegion } from '../web/zoom.js';
 import { loadDocumentMode, saveDocumentMode } from '../web/document-mode.js';
@@ -38,6 +38,7 @@ export function createCameraView({ onCapture, onUndo, onDone, onUseOsCamera, onB
   const zoomInput = $('#camera-zoom');
   const zoomLabel = $('#camera-zoom-value');
   const documentButton = $('#camera-document');
+  const torchButton = $('#camera-torch');
 
   let stream = null;
   let shots = []; // この撮影で撮った写真 { url, pageId: Promise<string> }
@@ -47,6 +48,29 @@ export function createCameraView({ onCapture, onUndo, onDone, onUseOsCamera, onB
   let brightness = 1; // 明るさの倍率（撮った写真にも同じ倍率をかける）
   let zoom = 1;
   let hardwareZoom = null; // カメラ自体がズームできるときの範囲 { min, max }
+  let torch = false; // ライトをつけているか
+
+  // ---- ライト ----
+  // つけられる端末だけボタンを出す。カメラを開き直したら（ほかのアプリから戻ったときなど）消えた状態から始める
+
+  function setupTorch() {
+    torch = false;
+    torchButton.hidden = !torchCapability(stream);
+    torchButton.setAttribute('aria-pressed', 'false');
+  }
+
+  async function setTorch(on) {
+    try {
+      await applyTorch(stream, on);
+      torch = on;
+    } catch (error) {
+      console.warn(error);
+      torch = false;
+      torchButton.hidden = true;
+      flashMessage('ライトをつけられませんでした');
+    }
+    torchButton.setAttribute('aria-pressed', String(torch));
+  }
 
   // ---- ズーム ----
   // カメラ自体がズームできる機種はそれを使う（画質が落ちない）。
@@ -180,6 +204,7 @@ export function createCameraView({ onCapture, onUndo, onDone, onUseOsCamera, onB
       stream = await startCamera(video);
       hardwareZoom = zoomCapability(stream);
       setupZoom();
+      setupTorch();
       setZoom(zoom); // ほかのアプリから戻ってきたときは、それまでのズームのまま
       // 起動中に閉じられていたら、すぐ止める
       if (!isOpen()) {
@@ -198,6 +223,8 @@ export function createCameraView({ onCapture, onUndo, onDone, onUseOsCamera, onB
   function stop() {
     stopCamera(stream, video);
     stream = null;
+    torch = false;
+    torchButton.hidden = true;
   }
 
   function open() {
@@ -228,7 +255,8 @@ export function createCameraView({ onCapture, onUndo, onDone, onUseOsCamera, onB
     navigator.vibrate?.(15);
     try {
       const frame = await captureFrame(video, { brightness, region: captureRegion() });
-      frame.filter = documentMode ? 'document' : 'none';
+      // 書類モードでないときは、明るさを自動で整える
+      frame.filter = documentMode ? 'document' : 'auto';
       const number = shots.length + 1;
       pending = pending.then(() => onCapture(frame, number)).catch((error) => {
         console.error(error);
@@ -279,6 +307,7 @@ export function createCameraView({ onCapture, onUndo, onDone, onUseOsCamera, onB
     else if (action === 'zoom-reset') setZoom(zoomRange().min);
     else if (action === 'undo') undoLast();
     else if (action === 'document') setDocumentMode(!documentMode);
+    else if (action === 'torch' && stream) setTorch(!torch);
     else if (action === 'os-camera') {
       close();
       onUseOsCamera();

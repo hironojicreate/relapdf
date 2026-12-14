@@ -88,7 +88,7 @@ test('カメラの「書類モード」ボタンで切り替えられ、撮っ�
   await page.click('[data-camera="done"]');
   await expect(cards(page)).toHaveCount(2);
   expect((await pageState(page, 0)).filter).toBe('document');
-  expect((await pageState(page, 1)).filter).toBe('none');
+  expect((await pageState(page, 1)).filter).toBe('auto'); // 書類モードでないときは、明るさを自動で整える
 
   await page.reload();
   await page.click('#workspace [data-action="camera"]');

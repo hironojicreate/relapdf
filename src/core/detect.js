@@ -4,6 +4,8 @@
 // - 明るさで分ける：白い紙と暗い机のように、明るさが違うとき
 // - 机の色との違いで分ける：写真の外周（ほとんどが机）の色を「机の色」とし、それと違う色の所を紙とする。
 //   色の多い表紙や、絵と机の明るさが近いときでも、紙をひとかたまりで取り出せる
+// - 影に強い分け方：机と同じ色合いで机より暗い所は「影のかかった机」とみなし、色合いが違うか、
+//   机より明るい所を紙とする。紙の角に濃い影がかかっても、影の中の紙を紙として取り出せる
 // 分けたあとは、どちらも同じ手順：
 // 1. 紙の中の穴（文字や絵で抜けた所）を埋める
 // 2. つながった大きなかたまりを探し、外形（凸包）にいちばん大きく重なる四角形を当てはめる
@@ -24,6 +26,10 @@ const MIN_CONTRAST = 40; // 紙と背景の明るさの差の下限（ムラの�
 const MIN_COLOR_CONTRAST = 45; // 机の色との違いで分けるときの、紙と机の差の下限
 const RING = 0.03; // 「机の色」を調べる外周の幅（短辺に対する割合）
 const MIN_DESK_THRESHOLD = 28; // 机の色との違いがこれより小さい所は、机とみなす
+const MIN_HUE_DIFFERENCE = 0.035; // 影に強い分け方：色合い（赤・緑・青の割合）がこれ以上違えば紙
+const MIN_DESK_HUE = 0.04; // 影に強い分け方は、机に色が付いているとき（木の机など）だけ使う
+const MIN_BRIGHTER = 40; // 影に強い分け方：机よりこれ以上明るければ紙
+const MIN_HUE_LEVEL = 15; // これより暗い所は色合いが当てにならないので、色合いでは分けない
 const BORDER = 2; // 画像の端からこの距離（px）以内は「端に接している」とみなす
 const INSET = 1.5; // 机が細く写り込まないよう、四隅を内側に寄せる量（px）
 
@@ -58,6 +64,10 @@ export function detectDocument(image) {
     for (let i = 0; i < mask.length; i++) mask[i] = distance[i] > t ? 1 : 0;
     masks.push(mask);
   }
+
+  // 影に強い分け方
+  const shadowMask = hueMask(image);
+  if (shadowMask) masks.push(shadowMask);
 
   let best = null;
   for (const mask of masks) {
@@ -100,6 +110,45 @@ function backgroundDistance(image) {
     .map((_, k) => Math.hypot(samples[0][k] - desk[0], samples[1][k] - desk[1], samples[2][k] - desk[2]))
     .sort((a, b) => a - b);
   return { distance, deskSpread: ringDistances[Math.floor(ringDistances.length * 0.9)] };
+}
+
+/**
+ * 影に強い分け方の、紙の印（1）。机と同じ色合いで机より暗い所（影のかかった机）は机とみなす。
+ * 机に色が付いていない（灰色・白の机）ときは、色合いで分けられないので null
+ */
+function hueMask(image) {
+  const { width, height } = image;
+  const channels = [0, 1, 2].map((c) => {
+    const plane = new Uint8ClampedArray(width * height);
+    for (let i = 0, j = c; i < plane.length; i++, j += 4) plane[i] = image.data[j];
+    return blur(plane, width, height);
+  });
+  const ring = Math.max(2, Math.round(Math.min(width, height) * RING));
+  const samples = [[], [], []];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x >= ring && x < width - ring && y >= ring && y < height - ring) continue;
+      const i = y * width + x;
+      for (let c = 0; c < 3; c++) samples[c].push(channels[c][i]);
+    }
+  }
+  const desk = samples.map((values) => [...values].sort((a, b) => a - b)[values.length >> 1]);
+  const deskSum = desk[0] + desk[1] + desk[2];
+  if (deskSum <= 0) return null;
+  const deskHue = [desk[0] / deskSum, desk[1] / deskSum];
+  if (Math.hypot(deskHue[0] - 1 / 3, deskHue[1] - 1 / 3) < MIN_DESK_HUE) return null;
+  const deskLevel = deskSum / 3;
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    const r = channels[0][i];
+    const g = channels[1][i];
+    const b = channels[2][i];
+    const sum = r + g + b;
+    const level = sum / 3;
+    if (level - deskLevel >= MIN_BRIGHTER) mask[i] = 1;
+    else if (level >= MIN_HUE_LEVEL && Math.hypot(r / sum - deskHue[0], g / sum - deskHue[1]) >= MIN_HUE_DIFFERENCE) mask[i] = 1;
+  }
+  return mask;
 }
 
 /** 紙の中の穴（外周につながっていない、紙でない所）を埋める（配列を書き換える） */

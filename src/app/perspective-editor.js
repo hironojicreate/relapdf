@@ -4,10 +4,12 @@
 // つまんでいる間は、指で隠れる部分を拡大した「ルーペ」を表示する。
 // 画面にはページの回転をかけた向きで表示し、保存するときに回転前の座標に戻す。
 // 「書類モード」のスイッチで、そのページの色補正（背景を白く・文字をくっきり）も切り替えられる。
+// 書類モードでないときは「明るさを自動で」と「明るさ」も変えられ、写真の見え方にすぐ反映する。
 // 書類の端が写真からはみ出していることもあるので、四隅は写真の外（画面の端まで）にも動かせる。
 // まだ補正していない写真は、自動で見つけた書類の四隅（見つからなければ少し内側）から始める。
 
 import { fitLongSide } from '../core/layout.js';
+import { applyAutoLevels, applyBrightnessCurve } from '../core/color.js';
 import { PERSPECTIVE_MARGIN } from '../core/page-list.js';
 import { defaultCorners, fromDisplayPoint, isConvexQuad, toDisplayPoint } from '../core/perspective.js';
 import { drawImageClipped } from '../web/canvas-util.js';
@@ -22,7 +24,7 @@ const HINT = '書類の四隅に、丸を合わせてください';
 /**
  * @param {object} options
  * @param {(page: object) => Promise<Blob>} options.getBlob 写真の中身を返す
- * @param {(pageId: string, perspective: object|null, filter: string) => void} options.onApply 「完了」「補正しない」を押したとき
+ * @param {(pageId: string, perspective: object|null, filter: string, brightness: number) => void} options.onApply 「完了」「補正しない」を押したとき
  * @param {() => Promise<boolean>} [options.confirmDiscard] 変えた内容を捨てて閉じてよいか、確かめる
  */
 export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = async () => true }) {
@@ -34,10 +36,16 @@ export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = asy
   const loupe = $('#editor-loupe');
   const a4Toggle = $('#editor-a4');
   const documentToggle = $('#editor-document');
+  const autoToggle = $('#editor-auto');
+  const autoField = $('#editor-auto-field');
+  const brightnessField = $('#editor-brightness-field');
+  const brightnessInput = $('#editor-brightness');
+  const brightnessLabel = $('#editor-brightness-value');
   const hint = root.querySelector('.editor-hint');
 
   let page = null;
-  let base = null; // 回転をかけて縮小した表示用の画像（canvas）
+  let base = null; // 回転をかけて縮小した表示用の画像（canvas）。明るさの補正をかけたもの
+  let plain = null; // 明るさの補正をかける前の、表示用の画像の画素
   let detected = null; // 自動で見つけた四隅（回転前の向き。見つからなければ null）
   let corners = []; // 画面の向きでの四隅（0〜1）
   let box = null; // 画像を表示している位置と大きさ（stage の中、CSSピクセル）
@@ -45,7 +53,38 @@ export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = asy
   let opening = 0;
   let initial = null; // 開いたときの状態（変えたかどうかを調べるため）
 
-  const currentState = () => JSON.stringify({ corners, a4: a4Toggle.checked, document: documentToggle.checked });
+  const currentState = () =>
+    JSON.stringify({ corners, a4: a4Toggle.checked, filter: currentFilter(), brightness: currentBrightness() });
+
+  /** スイッチの状態から決まる色補正 */
+  function currentFilter() {
+    if (documentToggle.checked) return 'document';
+    return autoToggle.checked ? 'auto' : 'none';
+  }
+
+  /** 明るさ（書類モードのときは使わないので 0） */
+  function currentBrightness() {
+    return documentToggle.checked ? 0 : Number(brightnessInput.value) || 0;
+  }
+
+  /** 書類モードかどうかで、明るさの欄を出し分け、表示の値をそろえる */
+  function syncTone() {
+    const isDocument = documentToggle.checked;
+    autoField.hidden = isDocument;
+    brightnessField.hidden = isDocument;
+    const value = Number(brightnessInput.value) || 0;
+    brightnessLabel.textContent = value === 0 ? '±0' : `${value > 0 ? '+' : '−'}${Math.round(Math.abs(value) * 100)}`;
+  }
+
+  /** 表示用の画像に、明るさの補正をかけ直す（書類モードは、四隅を合わせやすいよう元の写真のまま見せる） */
+  function renderTone() {
+    if (!base || !plain) return;
+    const image = new ImageData(new Uint8ClampedArray(plain.data), plain.width, plain.height);
+    if (currentFilter() === 'auto') applyAutoLevels(image);
+    applyBrightnessCurve(image, currentBrightness());
+    base.getContext('2d').putImageData(image, 0, 0);
+    layout();
+  }
   const hasChanges = () => initial !== null && currentState() !== initial;
 
   async function open(target) {
@@ -57,17 +96,21 @@ export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = asy
     root.classList.add('loading');
     a4Toggle.checked = page.perspective?.aspect === 'a4';
     documentToggle.checked = page.filter === 'document';
+    autoToggle.checked = page.filter === 'auto';
+    brightnessInput.value = String(page.brightness ?? 0);
+    syncTone();
     hint.textContent = HINT;
     setCorners(page.perspective?.corners ?? defaultCorners());
     try {
       const prepared = await prepareBase(await getBlob(page), page.rotation);
       if (token !== opening) return; // 準備中に閉じられた
       base = prepared.canvas;
+      plain = base.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, base.width, base.height);
       detected = prepared.detected;
       if (!page.perspective && detected) setCorners(detected);
       initial = currentState();
       root.classList.remove('loading');
-      layout();
+      renderTone();
       root.querySelector('[data-editor="apply"]').focus();
     } catch (error) {
       console.error(error);
@@ -88,6 +131,7 @@ export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = asy
       base.height = 0;
     }
     base = null;
+    plain = null;
   }
 
   function isOpen() {
@@ -306,17 +350,19 @@ export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = asy
       aspect: a4Toggle.checked ? 'a4' : 'free',
     };
     const id = page.id;
-    const filter = documentToggle.checked ? 'document' : 'none';
+    const filter = currentFilter();
+    const brightness = currentBrightness();
     close();
-    onApply(id, value, filter);
+    onApply(id, value, filter, brightness);
   }
 
   function remove() {
     if (!page) return;
     const id = page.id;
-    const filter = documentToggle.checked ? 'document' : 'none';
+    const filter = currentFilter();
+    const brightness = currentBrightness();
     close();
-    onApply(id, null, filter);
+    onApply(id, null, filter, brightness);
   }
 
   root.addEventListener('click', (event) => {
@@ -325,6 +371,11 @@ export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = asy
     else if (action === 'cancel') requestClose();
     else if (action === 'remove') remove();
     else if (action === 'reset') setCorners(defaultCorners());
+    else if (action === 'brightness-reset') {
+      brightnessInput.value = '0';
+      syncTone();
+      renderTone();
+    }
     else if (action === 'detect') {
       if (!page || !base) return;
       if (detected) {
@@ -340,6 +391,16 @@ export function createPerspectiveEditor({ getBlob, onApply, confirmDiscard = asy
       event.preventDefault(); // 開いた確認のダイアログが、同じ Esc で閉じないように
       requestClose();
     }
+  });
+  for (const input of [documentToggle, autoToggle]) {
+    input.addEventListener('change', () => {
+      syncTone();
+      renderTone();
+    });
+  }
+  brightnessInput.addEventListener('input', () => {
+    syncTone();
+    renderTone();
   });
   window.addEventListener('resize', layout);
   // 説明の文字が変わって、表示する場所の大きさが変わったときも、位置を合わせ直す

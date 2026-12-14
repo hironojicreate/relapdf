@@ -23,6 +23,7 @@ import {
   serializeDocument,
   setAnnotations,
   setCrop,
+  setBrightness,
   setFilter,
   setFormValues,
   setLayout,
@@ -411,7 +412,9 @@ async function addFile(current, file) {
   if (isImage(file)) {
     const image = await loadImageFile(file);
     // かんたんモードで書類の写真を取り込んだときは、書類モードも付ける（設定がオンのとき）
+    // 書類でない写真（または書類モードを使わない設定のとき）は、明るさを自動で整える
     if (image.corners && mode === 'easy' && loadDocumentMode()) image.filter = 'document';
+    else if (mode === 'easy') image.filter = 'auto';
     return addImage(current, image, file.name);
   }
   throw new Error('対応していないファイルです（PDFか画像を選んでください）');
@@ -419,7 +422,7 @@ async function addFile(current, file) {
 
 /**
  * 写真をページに加える。書類の四隅が見つかっていれば、4点補正を自動でかける。
- * image.filter があれば、その色補正（書類モード）も付ける。
+ * image.filter があれば、その色補正（書類モード・明るさの自動補正）も付ける。
  */
 async function addImage(current, image, name) {
   const source = {
@@ -521,9 +524,10 @@ function confirmDiscard(what) {
 const editor = createPerspectiveEditor({
   confirmDiscard: () => confirmDiscard('補正'),
   getBlob: (page) => store.get(page.content.sourceId),
-  onApply: (pageId, perspective, filter) => {
+  onApply: (pageId, perspective, filter, brightness = 0) => {
     if (!doc.pages.some((p) => p.id === pageId)) return;
-    update(setFilter(setPerspective(doc, pageId, perspective), [pageId], filter), '4点補正');
+    const next = setBrightness(setFilter(setPerspective(doc, pageId, perspective), [pageId], filter), [pageId], brightness);
+    update(next, '4点補正');
     toast(perspective ? '補正しました' : '補正を外しました');
   },
 });
@@ -720,6 +724,7 @@ function exportOptions(onImage = () => {}, readyImages = new Map()) {
         paper,
         perspective: page.perspective,
         filter: page.filter,
+        brightness: page.brightness ?? 0,
       });
     },
     getFont: loadFontOrGothic,
@@ -1542,14 +1547,15 @@ function iconButton(op, label, icon, disabled = false, extraClass = '') {
 let thumbnailQueue = Promise.resolve();
 function thumbnailFor(page) {
   const { content, perspective, filter } = page;
-  // 4点補正や書類モードが変われば、別のサムネイルとして作り直す
-  const key = `${content.sourceId}:${content.pageIndex}:${perspective ? JSON.stringify(perspective) : ''}:${content.type === 'image' ? filter : ''}`;
+  const brightness = page.brightness ?? 0;
+  // 4点補正や書類モード・明るさが変われば、別のサムネイルとして作り直す
+  const key = `${content.sourceId}:${content.pageIndex}:${perspective ? JSON.stringify(perspective) : ''}:${content.type === 'image' ? `${filter}:${brightness}` : ''}`;
   if (!thumbnails.has(key)) {
     const task = thumbnailQueue.then(async () => {
       if (!doc.sources[content.sourceId]) throw new Error('削除済みのページです');
       return content.type === 'pdf'
         ? pdfThumbnailUrl(content.sourceId, () => store.bytes(content.sourceId), content.pageIndex, THUMB_SIZE)
-        : imageThumbnailUrl(await store.get(content.sourceId), THUMB_SIZE, { perspective, filter });
+        : imageThumbnailUrl(await store.get(content.sourceId), THUMB_SIZE, { perspective, filter, brightness });
     });
     thumbnailQueue = task.catch(() => {});
     task.catch(() => thumbnails.delete(key));

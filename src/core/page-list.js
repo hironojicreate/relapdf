@@ -19,7 +19,7 @@ export const SCHEMA_VERSION = 1;
 export const ROTATIONS = Object.freeze([0, 90, 180, 270]);
 
 /** 色補正の種類。'document' は書類モード（背景を白く・文字をくっきり） */
-export const FILTERS = Object.freeze(['none', 'document']);
+export const FILTERS = Object.freeze(['none', 'document', 'auto']);
 
 /** 4点補正の比率。'free' は四隅の位置から自然な比率、'a4' はA4比率に合わせる */
 export const ASPECTS = Object.freeze(['free', 'a4']);
@@ -441,6 +441,26 @@ export function setFilter(doc, pageIds, filter) {
   return mapPages(doc, ids, (page) => (page.filter === filter ? page : withoutOcr({ ...page, filter })));
 }
 
+/**
+ * 写真のページの明るさを設定する（-1〜+1。0 でそのまま。書類モードではないときに使う）。
+ * 0 のときは項目を持たない
+ */
+export function setBrightness(doc, pageIds, amount) {
+  const value = normalizeBrightness(amount);
+  const ids = toIdSet(doc, pageIds);
+  return mapPages(doc, ids, (page) => {
+    if ((page.brightness ?? 0) === value) return page;
+    const { brightness, ...rest } = page;
+    return value === 0 ? rest : { ...rest, brightness: value };
+  });
+}
+
+/** 明るさの値を -1〜+1、0.05 刻みにそろえる。数でなければエラー */
+function normalizeBrightness(amount) {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) throw new Error(`明るさの値が不正です: ${amount}`);
+  return Math.round(Math.min(1, Math.max(-1, amount)) * 20) / 20;
+}
+
 /** どのページからも使われていない元データを取り除く。取り除いたIDも返す（バイナリの削除に使う） */
 export function pruneSources(doc) {
   const used = annotationSourceIds(doc.pages); // 注釈で使っている画像（署名・印鑑）も残す
@@ -536,6 +556,7 @@ export function validateDocument(doc) {
       }
     }
     if (page.crop !== undefined) normalizeCrop(page.crop);
+    if (page.brightness !== undefined) normalizeBrightness(page.brightness);
     if (page.headings !== undefined) normalizeHeadings(page.headings);
     if (page.backLink !== undefined) normalizeBackLink(page.backLink);
     if (page.ocr !== undefined) normalizeOcr(page.ocr);

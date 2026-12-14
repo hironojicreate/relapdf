@@ -27,3 +27,19 @@ export function pinchDistance(a, b) {
 export function clampZoom(value, min, max) {
   return Math.round(Math.min(max, Math.max(min, value)) * 10) / 10;
 }
+
+/**
+ * 映像の範囲（映像のピクセル座標）を、静止画（写真として撮った画像）のピクセル座標に移す。
+ * 映像は、静止画の中央を同じ縦横比で切り出したもの（16:9 の映像と 4:3 の写真など）とみなす。
+ * 縦長・横長の向きが違うときは、合わせられないので null を返す（映像の1コマを使う）。
+ * @returns {{ sx: number, sy: number, sw: number, sh: number } | null}
+ */
+export function videoRegionToPhoto(region, videoWidth, videoHeight, photoWidth, photoHeight) {
+  if (!(videoWidth > 0 && videoHeight > 0 && photoWidth > 0 && photoHeight > 0)) return null;
+  if (videoWidth > videoHeight !== photoWidth > photoHeight && videoWidth !== videoHeight && photoWidth !== photoHeight) return null;
+  const scale = Math.min(photoWidth / videoWidth, photoHeight / videoHeight);
+  const offsetX = (photoWidth - videoWidth * scale) / 2;
+  const offsetY = (photoHeight - videoHeight * scale) / 2;
+  const r = region ?? { sx: 0, sy: 0, sw: videoWidth, sh: videoHeight };
+  return { sx: offsetX + r.sx * scale, sy: offsetY + r.sy * scale, sw: r.sw * scale, sh: r.sh * scale };
+}

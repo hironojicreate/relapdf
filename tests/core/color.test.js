@@ -132,3 +132,47 @@ test('署名の画像：白い紙を透明にし、インクは残す。色を�
   assert.deepEqual([...image.data.subarray((9 * width + 15) * 4, (9 * width + 15) * 4 + 3)], [200, 0, 0]);
   assert.deepEqual(opaqueBounds(image), { x: 10, y: 8, width: 20, height: 4 });
 });
+
+// ---- 明るさ ----
+
+test('明るさの曲線：明るくしても白と黒はそのまま、まん中が明るくなる', async () => {
+  const { applyBrightnessCurve } = await import('../../src/core/color.js');
+  const image = { data: new Uint8ClampedArray([0, 128, 255, 200, 64, 64, 64, 255]), width: 2, height: 1 };
+  applyBrightnessCurve(image, 1);
+  assert.deepEqual([...image.data.slice(0, 4)], [0, 181, 255, 200]);
+  assert.equal(image.data[4], 128);
+  applyBrightnessCurve(image, 0);
+  assert.equal(image.data[4], 128, '0 なら変えない');
+});
+
+/** 明るさが lo〜hi に広がる、なめらかな絵（暗い写真のつもり） */
+function rampImage(lo, hi, width = 64, height = 64) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let p = 0; p < width * height; p++) {
+    const v = lo + ((hi - lo) * p) / (width * height - 1);
+    data.set([v, v * 0.9, v * 0.8, 255], p * 4);
+  }
+  return { data, width, height };
+}
+
+const meanLevel = (img) => {
+  let sum = 0;
+  for (let i = 0; i < img.data.length; i += 4) sum += img.data[i];
+  return sum / (img.data.length / 4);
+};
+
+test('明るさの自動補正：暗い写真は明るくなる（倍率には上限がある）', async () => {
+  const { applyAutoLevels } = await import('../../src/core/color.js');
+  const img = applyAutoLevels(rampImage(5, 90));
+  assert.ok(meanLevel(img) > 110, `平均 ${meanLevel(img)}`);
+  const veryDark = applyAutoLevels(rampImage(0, 20));
+  assert.ok(Math.max(...veryDark.data.filter((_, i) => i % 4 === 0)) <= 120, 'とても暗い写真を真っ白にはしない');
+});
+
+test('明るさの自動補正：明るさのちょうどよい写真は、ほとんど変わらない', async () => {
+  const { applyAutoLevels } = await import('../../src/core/color.js');
+  const before = rampImage(0, 255);
+  const mean = meanLevel(before);
+  const img = applyAutoLevels(before);
+  assert.ok(Math.abs(meanLevel(img) - mean) < 3, `${mean} → ${meanLevel(img)}`);
+});

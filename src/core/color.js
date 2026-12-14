@@ -31,6 +31,80 @@ export function applyBrightness(image, factor) {
   return image;
 }
 
+/**
+ * 明るさを変える（写真のページの「明るさ」。元の配列を書き換える）。amount は -1〜+1（0 でそのまま）。
+ * 倍率をかけるのではなく、まん中の明るさを動かす曲線にする（白は白、黒は黒のままで、白飛びしない）
+ */
+export function applyBrightnessCurve(image, amount) {
+  const a = Math.min(1, Math.max(-1, Number(amount) || 0));
+  if (a === 0) return image;
+  const exponent = 2 ** -a; // +1 で 0.5 乗（明るく）、-1 で 2 乗（暗く）
+  const table = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) table[v] = Math.round(255 * (v / 255) ** exponent);
+  return applyTable(image, table);
+}
+
+// ---- 明るさの自動補正 ----
+
+const AUTO_DARK_PERCENTILE = 0.005; // この割合より暗い画素は、黒とみなしてよい
+const AUTO_LIGHT_PERCENTILE = 0.995; // この割合より明るい画素は、白とみなしてよい
+const AUTO_MAX_GAIN = 2.5; // 明るくする倍率の上限（暗すぎる写真を無理に明るくして、ざらつかせない）
+const AUTO_MAX_BLACK = 40; // これより明るい所は、黒に寄せない（もともと淡い写真の色を濃くしすぎない）
+const AUTO_TARGET_MIDDLE = 0.45; // まん中の明るさがこれより暗いときに持ち上げる（0〜1）
+const AUTO_LIFT = 0.7; // 足りない分のどれだけを持ち上げるか（全部ではなく、元の雰囲気を残す）
+const AUTO_MIN_EXPONENT = 0.6; // まん中を持ち上げる曲線の強さの上限
+
+/**
+ * 明るさを自動で整える（元の配列を書き換える）。暗い写真を明るく、白っぽくかすんだ写真を引き締める。
+ * 1. いちばん暗い所と明るい所を調べ、それが黒と白になるよう幅を広げる（倍率には上限を付ける）
+ * 2. それでもまん中の明るさが暗いときは、曲線でまん中を持ち上げる（白は白のまま）
+ * もともと明るさがちょうどよい写真は、ほとんど変わらない
+ */
+export function applyAutoLevels(image) {
+  const { data } = image;
+  const total = data.length / 4;
+  if (!total) return image;
+  // 黒とまん中は明るさで、白はいちばん明るい色（赤・緑・青の大きい方）で調べる（色が白飛びしないように）
+  const histogram = new Uint32Array(256);
+  const highest = new Uint32Array(256);
+  for (let i = 0; i < data.length; i += 4) {
+    histogram[luminance(data[i], data[i + 1], data[i + 2])] += 1;
+    highest[Math.max(data[i], data[i + 1], data[i + 2])] += 1;
+  }
+  const percentile = (q, counts = histogram) => {
+    let count = 0;
+    for (let v = 0; v < 256; v++) {
+      count += counts[v];
+      if (count >= total * q) return v;
+    }
+    return 255;
+  };
+  const black = Math.min(percentile(AUTO_DARK_PERCENTILE), AUTO_MAX_BLACK);
+  const white = Math.max(percentile(AUTO_LIGHT_PERCENTILE, highest), black + 1);
+  const gain = Math.min(AUTO_MAX_GAIN, 255 / (white - black));
+  const middle = Math.min(1, ((percentile(0.5) - black) * gain) / 255);
+  const target = middle + (AUTO_TARGET_MIDDLE - middle) * AUTO_LIFT;
+  const exponent =
+    middle > 0 && middle < AUTO_TARGET_MIDDLE ? Math.max(AUTO_MIN_EXPONENT, Math.log(target) / Math.log(middle)) : 1;
+  const table = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) {
+    const t = Math.min(1, Math.max(0, ((v - black) * gain) / 255));
+    table[v] = Math.round(255 * t ** exponent);
+  }
+  return applyTable(image, table);
+}
+
+/** 赤・緑・青のそれぞれに、0〜255 の変換表をかける（透明度は変えない） */
+function applyTable(image, table) {
+  const { data } = image;
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = table[data[i]];
+    data[i + 1] = table[data[i + 1]];
+    data[i + 2] = table[data[i + 2]];
+  }
+  return image;
+}
+
 // ---- 書類モード ----
 
 const DOC_GRID = 48; // 明るさのムラを調べるときに、長辺を何マスに分けるか

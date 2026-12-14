@@ -618,6 +618,13 @@ body.editor-open { overflow: hidden; }
   padding: 10px 16px calc(env(safe-area-inset-bottom, 0px) + 12px);
 }
 .editor-switches { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.editor-brightness { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; max-width: 420px; font-weight: 600; min-height: 44px; }
+.editor-brightness[hidden], .switch[hidden] { display: none; }
+.editor-brightness input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
+.editor-brightness-value {
+  min-width: 52px; min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid #4a5363;
+  background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer;
+}
 .editor-actions { display: flex; gap: 4px; }
 .editor-actions .btn.subtle { color: #c5cdd9; padding: 0 10px; }
 .switch { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; min-height: 44px; }
@@ -655,6 +662,8 @@ body.camera-open { overflow: hidden; }
   background: rgba(0, 0, 0, .45); color: #fff; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
 }
 .camera-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.camera-chip.camera-torch { right: auto; left: 16px; }
+.camera-chip[hidden] { display: none; }
 .camera-chip[aria-pressed="true"]::before { content: "✓ "; }
 .camera-error {
   position: relative; margin: auto 24px; padding: 20px; border-radius: 16px;
@@ -902,6 +911,7 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
 <div id="camera" class="camera" hidden role="dialog" aria-modal="true" aria-label="カメラ">
   <video id="camera-video" playsinline muted autoplay></video>
   <div class="camera-top">
+    <button type="button" class="camera-chip camera-torch" id="camera-torch" data-camera="torch" aria-pressed="false" title="ライトをつける・消す（暗い所で）" hidden>ライト</button>
     <span class="camera-count" id="camera-count" aria-live="polite">0枚</span>
     <button type="button" class="camera-chip" id="camera-document" data-camera="document" aria-pressed="true" title="背景を白く・文字をくっきりさせる">書類モード</button>
   </div>
@@ -952,6 +962,12 @@ body.has-bottom-bar .app-version { bottom: calc(var(--bottom-bar, 0px) + 6px); }
     <div class="editor-switches">
       <label class="switch"><input type="checkbox" id="editor-a4"><span>A4比率に合わせる</span></label>
       <label class="switch"><input type="checkbox" id="editor-document"><span>書類モード</span></label>
+      <label class="switch" id="editor-auto-field"><input type="checkbox" id="editor-auto"><span>明るさを自動で</span></label>
+    </div>
+    <div class="editor-brightness" id="editor-brightness-field">
+      <span>明るさ</span>
+      <input type="range" id="editor-brightness" min="-1" max="1" step="0.05" value="0" aria-label="明るさ">
+      <button type="button" class="editor-brightness-value" id="editor-brightness-value" data-editor="brightness-reset" title="明るさを元に戻す">±0</button>
     </div>
     <div class="editor-actions">
       <button type="button" class="btn subtle" data-editor="detect">自動検出</button>

@@ -152,3 +152,30 @@ test('木目の机の上の、色の多い表紙（絵と机の明るさが近�
   ];
   assertCorners(detectDocument(colorfulCover({ quad: cover })), cover, 300, 400, 0.03);
 });
+
+/** 木の机（茶色）の上の白い紙に、右下から濃い影（手やスマホの影）がかかった絵 */
+function shadowScene({ width = 300, height = 400, quad, shade = 0.5, seed = 3 }) {
+  const base = scene({ width, height, quad, paper: 238, desk: 100, noise: 10, seed });
+  const { data } = base;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const paper = data[i] > 170 || (data[i] === 70 && data[i + 1] === Math.round(70 * 0.97));
+      if (!paper) {
+        // 机は茶色にする（紙は白いまま）
+        data[i + 1] = data[i] * 0.78;
+        data[i + 2] = data[i] * 0.55;
+      }
+      if (x > 170 && y > 230) {
+        for (let c = 0; c < 3; c++) data[i + c] *= shade;
+      }
+    }
+  }
+  return base;
+}
+
+test('紙の角に濃い影がかかっていても、四隅を見つける', () => {
+  for (const shade of [0.55, 0.4]) {
+    assertCorners(detectDocument(shadowScene({ quad: quadPx, shade })), quadPx, 300, 400, 0.03);
+  }
+});

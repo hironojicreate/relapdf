@@ -41,7 +41,8 @@ RelaPDFの中心となるデータ構造です。実装は `src/core/page-list.j
 | `content` | 下の表 | このページの中身がどこから来たか |
 | `rotation` | 0 \| 90 \| 180 \| 270 | ユーザーが付けた回転（右回り）。PDFにもともと付いている回転とは別に持ち、出力するときに足し合わせる |
 | `perspective` | `null` \| Perspective | 4点補正。画像のページだけに使える |
-| `filter` | `'none'` \| `'document'` | 色補正。`'document'` は書類モード（背景を白く・文字をくっきり） |
+| `filter` | `'none'` \| `'document'` \| `'auto'` | 色補正。`'document'` は書類モード（背景を白く・文字をくっきり）、`'auto'` は明るさを自動で整える（暗い写真を明るく） |
+| `brightness` | number（なくてもよい） | 写真のページの明るさ（-1〜+1、0.05刻み。0 のときは持たない）。色補正のあとにかける。書類モードのページには使わない |
 | `annotations` | Annotation[]（なくてもよい） | 注釈（文字・図形・署名や印鑑の画像）。下の「Annotation」 |
 | `headings` | `{ title, level: 1\|2\|3 }[]`（なくてもよい） | 見出し（しおり・目次ページの元）。1ページに複数付けられる。level は 1＝大見出し、2＝中見出し、3＝小見出し |
 | `backLink` | `{ text, position }`（なくてもよい） | 「目次に戻る」リンク。text は最大40字、position は `'top-right'` \| `'top-left'` \| `'bottom-right'` \| `'bottom-left'`。目次ページがあるときだけPDFに書く |
@@ -133,7 +134,7 @@ PDFを書き出すときに、すべてのページへ書き込む文字の設�
 
 1. 元画像を読み込み、写真の回転情報（EXIF）を反映する
 2. 4点補正（`perspective`）で切り出して、まっすぐにする
-3. 色補正（`filter`）をかける
+3. 色補正（`filter`）をかけ、明るさ（`brightness`）を変える
 4. ユーザーの回転（`rotation`）をかける
 5. 用紙（初期値A4）に配置し、圧縮の設定に合わせて縮小・JPEG化する
 
@@ -154,6 +155,7 @@ PDFを書き出すときに、すべてのページへ書き込む文字の設�
 | `rotatePages(doc, pageIds, delta)` | 90度単位で回転する |
 | `setPerspective(doc, pageId, perspective \| null)` | 4点補正を設定する・外す |
 | `setFilter(doc, pageIds, filter)` | 色補正を設定する |
+| `setBrightness(doc, pageIds, amount)` | 写真のページの明るさを設定する（-1〜+1） |
 | `setMarks(doc, marks \| null)` | 書き込みを設定する・外す |
 | `setAnnotations(doc, pageId, annotations)` | ページの注釈を置き換える（空の配列で外す） |
 | `setFormValues(doc, sourceId, values \| null)` | フォーム入力の値を設定する・外す |
