@@ -115,15 +115,20 @@ const DOC_WHITE = 220; // 白くそろえたあと、これより明るい所は
 const DOC_WHITE_PER_GAIN = 5; // 暗い所を明るくした分だけ、白にする基準を下げる（ざらつきを白に飛ばすため）
 const DOC_WHITE_MIN = 180; // 白にする基準の下限
 const DOC_DENOISE = 0.8; // ざらつきを抑えるぼかしの強さ（ピクセル）
+const DOC_DENOISE_FROM = 1.3; // 紙をこの倍率より明るくした所（暗く写った所）から、ぼかしを効かせ始める
+const DOC_DENOISE_FULL = 2.8; // この倍率より明るくした所は、ぼかしを全部効かせる
 const DOC_SHARPEN_RADIUS = 2; // 輪郭を強めるときに比べる、広いぼかしの強さ（ピクセル）
 const DOC_SHARPEN = 0.6; // 輪郭を強める量
+const DOC_INK = 1.3; // 白と黒の間（細い線・小さな文字の灰色）を濃くする曲線の強さ（1 で直線）
+const DOC_COLORFUL = 60; // 色の強さ（明るさとの差）がこれ以上の所には、濃くする曲線をかけない
 
 /**
  * 書類モード：影や照明のムラを消して紙を白くし、文字をくっきりさせる（元の配列を書き換える）。
  * 1. 画像を小さなマスに分け、マスごとに「紙の白」の明るさを調べる（文字の黒は無視する）
  * 2. 大きな文字のマスでも紙の明るさを取れるよう、まわりのマスで補う（影のふちは広げない）
  * 3. 各画素をその場所の紙の明るさで割って、紙を白にそろえる（色の付いた印鑑などの色は残る）
- * 4. 少しぼかしてざらつきを抑え、輪郭を強めて、白と黒の幅を広げる。暗い所を大きく明るくした所ほど、
+ * 4. 輪郭を強めて、白と黒の幅を広げる。白と黒の間は曲線で濃くする（明朝の細い線や小さな文字が、
+ *    薄い灰色にならないように）。暗い所を大きく明るくした所ほど、少しぼかしてざらつきを抑え、
  *    白にする基準を下げる（暗い写真のざらつきが灰色の点で残らないように）
  */
 export function applyDocumentFilter(image) {
@@ -190,9 +195,9 @@ export function applyDocumentFilter(image) {
     }
   }
 
-  // 4. ざらつきを抑え（少しぼかす）、輪郭を強める（広くぼかした絵との差を足す）
+  // 4. ざらつきを抑え（暗く写った所だけ少しぼかす）、輪郭を強める（広くぼかした絵との差を足す）
   const work = new Uint8ClampedArray(n);
-  const smooth = gaussianBlur(level, width, height, DOC_DENOISE, work, level);
+  const smooth = gaussianBlur(level, width, height, DOC_DENOISE, work, new Uint8ClampedArray(n));
   const wide = gaussianBlur(smooth, width, height, DOC_SHARPEN_RADIUS, work, new Uint8ClampedArray(n));
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -201,13 +206,18 @@ export function applyDocumentFilter(image) {
       const paper = paperAt(x, y);
       const gain = 255 / paper;
       const white = Math.max(DOC_WHITE_MIN, DOC_WHITE - DOC_WHITE_PER_GAIN * (gain - 1));
-      const sharp = smooth[p] + DOC_SHARPEN * (smooth[p] - wide[p]);
-      const t = Math.min(1, Math.max(0, (sharp - DOC_BLACK) / (white - DOC_BLACK)));
+      const denoise = Math.min(1, Math.max(0, (gain - DOC_DENOISE_FROM) / (DOC_DENOISE_FULL - DOC_DENOISE_FROM)));
+      const value = level[p] + (smooth[p] - level[p]) * denoise;
+      const sharp = value + DOC_SHARPEN * (value - wide[p]);
       // 色（印鑑の赤など）は、明るさとの差として残す。白に近い所ほど弱める（紙の色ムラを残さない）
       const r = data[i] * gain;
       const g = data[i + 1] * gain;
       const b = data[i + 2] * gain;
       const l = (r * 77 + g * 150 + b * 29) / 256;
+      // 濃くする曲線は、色の付いた所には弱くかける（印鑑の赤が暗くならないように）
+      const colorful = Math.min(1, Math.max(Math.abs(r - l), Math.abs(g - l), Math.abs(b - l)) / DOC_COLORFUL);
+      const ink = 1 + (DOC_INK - 1) * (1 - colorful);
+      const t = Math.min(1, Math.max(0, (sharp - DOC_BLACK) / (white - DOC_BLACK))) ** ink;
       const keep = 1 - t * t;
       const v = t * 255;
       data[i] = v + (r - l) * keep;
