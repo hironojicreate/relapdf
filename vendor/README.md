@@ -21,6 +21,7 @@ CDNは使わず、ここに置いたファイルだけを読み込みます（�
 - `standard_fonts/`：Foxit（BSD系、`LICENSE_FOXIT`）と Liberation（OFL、`LICENSE_LIBERATION`）のフォントです。
 - `wasm/`：JPEG2000・JBIG2 の画像と色の変換に使います。JBIG2 は PDFium（BSD系）、OpenJPEG は BSD 2条項、qcms は MIT です（各 `LICENSE_*`）。PDF内のJavaScriptを動かす部品（quickjs）と、WebAssemblyが使えない環境向けの代わりの部品は入れていません。
 - ソースマップの参照（`//# sourceMappingURL=`）は、ファイルがないため削除しています。
+- **不具合の修正を1か所入れています**（`pdf.min.mjs` の `showText`、v0.14.2）：フォントが埋め込まれていない縦書きのPDFで、代わりのフォントの横幅を「縦の送り」と比べていたため、縦の送りが文字の幅より狭いと、文字が横につぶれて細長くなっていました。横幅は横幅（`glyph.width`）と比べるよう、`if(n.remeasure&&x>0){…}` の前に `const W=i.width;` を足し、その中の `x` を `W` に変えています。横書きの表示は変わりません。PDF.js を入れ替えたら、同じ修正を入れてください（`tests/e2e/missing-fonts.spec.js` の「縦の送りが狭い縦書き」で確かめています）。
 
 ## fontkit について（PDFに日本語の文字を書き込むため）
 
